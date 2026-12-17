@@ -12,7 +12,10 @@ export type PushEvent = Pick<UpdateEvent, 'item_id'> &
       TreeItem,
       'etag' | 'shared_item' | 'irm_encrypted' | 'media_width' | 'media_height' | 'media_duration'
     >
-  >;
+  > & {
+    /** When true, silently syncs local cache state (materialized) to the tree without logging an update event or notification. */
+    silent_only?: boolean;
+  };
 const subtree = `WITH RECURSIVE branch(id) AS (
   SELECT ? UNION SELECT i.id FROM items i JOIN branch b ON i.parent_id=b.id
 ) `;
@@ -176,6 +179,64 @@ export function ingestPushEvents(statePath: string, metaPath: string, hub: SseHu
         );
         const anchor = e.anchor ?? push.anchor ?? 0;
         const actions = e.actions ?? ['云端同步'];
+        const nextMaterialized = e.materialized ?? !!before?.materialized;
+        const nextSize = e.size ?? before?.size ?? 0;
+        const nextMtime = e.mtime ?? before?.mtime ?? 0;
+        const nextHash = e.content_hash ?? before?.content_hash ?? '';
+        const isPureStatusNoise =
+          !simulate &&
+          (Boolean(e.silent_only) ||
+            (actions.length === 1 &&
+              actions[0] === '云端同步' &&
+              Boolean(before) &&
+              !e.tombstoned &&
+              before?.path === path &&
+              (Boolean(before?.is_folder) ||
+                (before?.size === nextSize &&
+                  before?.mtime === nextMtime &&
+                  (!nextHash || !before?.content_hash || before.content_hash === nextHash)))));
+        if (isPureStatusNoise) {
+          if (before && !before.is_folder && before.materialized !== Number(nextMaterialized)) {
+            db.prepare('UPDATE items SET materialized=? WHERE id=?').run(
+              Number(nextMaterialized),
+              before.id,
+            );
+            if (before.parent_id) {
+              refresh(db, before.parent_id);
+              parents.add(before.parent_id);
+            }
+          }
+          continue;
+        }
+        // Suppress identical back-to-back burst records for the same file state within 15 seconds.
+        if (!simulate) {
+          const recent = one<{
+            path: string;
+            old_path: string;
+            actions_json: string;
+            size: number;
+            mtime: number;
+            content_hash: string;
+            received_at: number;
+          }>(
+            db,
+            `SELECT path, old_path, actions_json, size, mtime, content_hash, received_at
+             FROM update_events WHERE item_id=? ORDER BY id DESC LIMIT 1`,
+            e.item_id,
+          );
+          if (
+            recent &&
+            now() - recent.received_at <= 15 &&
+            recent.path === path &&
+            recent.old_path === old_path &&
+            recent.actions_json === JSON.stringify(actions) &&
+            recent.size === nextSize &&
+            recent.mtime === nextMtime &&
+            recent.content_hash === nextHash
+          ) {
+            continue;
+          }
+        }
         const key =
           scope_key +
           ':' +
@@ -194,12 +255,12 @@ export function ingestPushEvents(statePath: string, metaPath: string, hub: SseHu
           matched_watches,
           is_folder: e.is_folder ?? !!before?.is_folder,
           ext: e.ext ?? extension(name),
-          size: e.size ?? before?.size ?? 0,
-          materialized: e.materialized ?? !!before?.materialized,
+          size: nextSize,
+          materialized: nextMaterialized,
           modified_by: e.modified_by ?? before?.modified_by ?? '',
-          mtime: e.mtime ?? before?.mtime ?? 0,
+          mtime: nextMtime,
           synced_at: e.synced_at ?? now(),
-          content_hash: e.content_hash ?? before?.content_hash ?? '',
+          content_hash: nextHash,
           is_watched: matched_watches.length > 0,
           is_read: false,
           source: push.source,
@@ -283,7 +344,7 @@ export function ingestPushEvents(statePath: string, metaPath: string, hub: SseHu
     });
   });
   if (indexedNodes !== undefined) hub.setIndexedNodes(indexedNodes);
-  if (payload.events.length) hub.broadcast('update', payload);
+  if (payload.events.length || payload.tree_changed) hub.broadcast('update', payload);
   if (push.source !== 'simulate')
     hub.heartbeat({
       anchor: push.anchor ?? payload.events.at(-1)?.anchor ?? null,

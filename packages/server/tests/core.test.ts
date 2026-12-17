@@ -564,3 +564,82 @@ it('adds last_action to a legacy tree before recreating its index', () => {
   ensureMetaSchema(meta);
   expect(read((m, s) => queryItemDetail(m, s, 10)?.item.last_action)).toBe('云端同步');
 });
+
+it('suppresses hydration/eviction metadata noise (0x104/0x004) while silently syncing materialized state and coalescing duplicate edits', async () => {
+  const source = fixture();
+  const adapter = new MacosOneDriveDbfsAdapter();
+  await adapter.buildSnapshot(source, meta);
+  read((m, s) => upsertWatchItem(s, m, { item_id: 10, tags: ['高优跟踪'] }), false);
+  const hub = new SseHub();
+
+  // Simulate downloading a cloud-only file for Diff (materialized 0 -> 1) with 0x104 + 0x004 noise records
+  withMetaDb(
+    source.dbfsPath!,
+    (db) =>
+      db.exec(`
+        UPDATE dbfs_mftrecord SET materialized=1 WHERE itemid=11;
+        INSERT INTO dbfs_changerecord VALUES
+          (4, 11, 10, 260, '', '10'),
+          (5, 11, 10, 260, '', '10'),
+          (6, 11, 10, 4, '', '10');
+      `),
+    false,
+  );
+  const hydrated = await adapter.pollChanges(source, 3, { metaDbPath: meta });
+  expect(hydrated.maxAnchor).toBe(6);
+  const res1 = ingestPushEvents(state, meta, hub, {
+    source: 'macos-onedrive-dbfs',
+    events: hydrated.events,
+    anchor: hydrated.maxAnchor,
+  });
+  expect(res1.inserted).toBe(0);
+  expect(res1.watched).toBe(0);
+  expect(res1.tree_changed).toBe(true);
+  expect(read((m, s) => queryItemDetail(m, s, 11)?.item.materialized)).toBe(1);
+
+  // Simulate eviction back to cloud-only (materialized 1 -> 0) with 0x104 + 0x004 noise records
+  withMetaDb(
+    source.dbfsPath!,
+    (db) =>
+      db.exec(`
+        UPDATE dbfs_mftrecord SET materialized=0 WHERE itemid=11;
+        INSERT INTO dbfs_changerecord VALUES
+          (7, 11, 10, 260, '', '10'),
+          (8, 11, 10, 4, '', '10');
+      `),
+    false,
+  );
+  const evicted = await adapter.pollChanges(source, 6, { metaDbPath: meta });
+  const res2 = ingestPushEvents(state, meta, hub, {
+    source: 'macos-onedrive-dbfs',
+    events: evicted.events,
+    anchor: evicted.maxAnchor,
+  });
+  expect(res2.inserted).toBe(0);
+  expect(res2.watched).toBe(0);
+  expect(read((m, s) => queryItemDetail(m, s, 11)?.item.materialized)).toBe(0);
+
+  // Real content change (0x15) emitted twice in burst must coalesce to 1 clean event
+  withMetaDb(
+    source.dbfsPath!,
+    (db) =>
+      db.exec(`
+        UPDATE dbfs_mftrecord SET size=99, mtime=500 WHERE itemid=11;
+        INSERT INTO dbfs_changerecord VALUES
+          (9, 11, 10, 21, '', '10'),
+          (10, 11, 10, 21, '', '10'),
+          (11, 11, 10, 4, '', '10');
+      `),
+    false,
+  );
+  const realEdit = await adapter.pollChanges(source, 8, { metaDbPath: meta });
+  expect(realEdit.events).toHaveLength(1);
+  expect(realEdit.events[0]?.actions).toEqual(['内容变更']);
+  const res3 = ingestPushEvents(state, meta, hub, {
+    source: 'macos-onedrive-dbfs',
+    events: realEdit.events,
+    anchor: realEdit.maxAnchor,
+  });
+  expect(res3.inserted).toBe(1);
+  expect(res3.watched).toBe(1);
+});

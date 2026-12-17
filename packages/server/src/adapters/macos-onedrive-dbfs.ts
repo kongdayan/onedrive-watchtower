@@ -9,8 +9,21 @@ import { assemble, nativeId, scopeKey, selected, SnapshotAdapter, toEvent } from
 import { columns, enrich, projection } from './sync-engine-only.js';
 
 const TEMP = '9223372036854775708';
+export const SUBSTANTIVE_CHANGE_MASK = 1 | 2 | 32 | 64;
 export function stripDbfsName(raw: string) {
   return raw.replace(/^\/\/v\d+\/<\d+>\/\//, '');
+}
+export function isSubstantiveDbfsChange(
+  mask: number,
+  tombstoned: boolean | number = false,
+  parentId?: number | string | bigint,
+) {
+  return (
+    Boolean(tombstoned) ||
+    String(parentId) === TEMP ||
+    Number(parentId) === Number(TEMP) ||
+    (mask & SUBSTANTIVE_CHANGE_MASK) !== 0
+  );
 }
 export function decodeChangeActions(
   mask: number,
@@ -156,12 +169,26 @@ export class MacosOneDriveDbfsAdapter extends SnapshotAdapter {
         if ((parts.length === 1 && !folder) || !selected(source, top)) return;
         return { scope_key: scopeKey(source, root, top), path: '/' + parts.reverse().join('/') };
       }
+      const priorMap = new Map<number, TreeItem | undefined>();
+      function getPrior(mappedId: number) {
+        if (!options?.metaDbPath) return undefined;
+        if (!priorMap.has(mappedId)) {
+          priorMap.set(
+            mappedId,
+            withMetaDb(options.metaDbPath, (meta) => lineage(meta, mappedId).at(-1)),
+          );
+        }
+        return priorMap.get(mappedId);
+      }
+
       const batch = new Map<number, TreeItem>();
       for (const c of changes) {
         const r = lookup(c.itemid);
         if (r) batch.set(c.itemid, item(r, c.change_type));
       }
       enrich(source, [...batch.values()], true);
+      const coalesced = new Map<string, PushEvent>();
+      const silentEvents: PushEvent[] = [];
       for (const c of changes) {
         const r = lookup(c.itemid);
         const node =
@@ -172,45 +199,91 @@ export class MacosOneDriveDbfsAdapter extends SnapshotAdapter {
             is_folder: 0,
             name: stripDbfsName(c.old_name ?? ''),
           });
-        const actions = decodeChangeActions(
-          c.change_type,
-          !r || !!r.tombstoned,
-          r?.parentid === TEMP ? TEMP : c.parentid,
-        );
+        const effectiveParent = r?.parentid === TEMP ? TEMP : c.parentid;
+        const isDeletedFlag = !r || !!r.tombstoned;
+        let actions = decodeChangeActions(c.change_type, isDeletedFlag, effectiveParent);
         const old_parent_id = parent(c.old_parentid || c.parentid);
         const oldName = stripDbfsName(c.old_name || node.name);
         const old = location(node.id, oldName, old_parent_id, !!node.is_folder);
         const current = location(node.id, node.name, node.parent_id, !!node.is_folder);
         const deleted = actions.includes('删除');
         const dest = deleted ? (old ?? current) : (current ?? old);
+        const mappedId = nativeId(source, node.id);
         // A purged row can leave only its anchor and the temporary parent.
         // Recover its former scope and path from the last published snapshot.
         if (!dest || (!r && !node.name)) {
           if (deleted && options?.metaDbPath) {
-            const prior = withMetaDb(options.metaDbPath, (meta) =>
-              lineage(meta, nativeId(source, c.itemid)).at(-1),
-            );
-            if (prior?.path)
-              events.push({
+            const prior = getPrior(mappedId);
+            if (prior?.path) {
+              const delEvent: PushEvent = {
                 ...toEvent(prior, prior.path, c.anchor, actions),
                 old_parent_id: prior.parent_id,
                 tombstoned: true,
                 synced_at: Math.floor(Date.now() / 1000),
-              });
+              };
+              coalesced.set(`del:${mappedId}`, delEvent);
+            }
           }
           continue;
         }
+        const oldPath = old?.path !== dest.path ? (old?.path ?? '') : '';
+        const substantive =
+          isSubstantiveDbfsChange(c.change_type, isDeletedFlag, effectiveParent) ||
+          Boolean(oldPath) ||
+          !current;
+
+        // Filter pure local cache hydration/eviction (0x100/0x104) & metadata-only flushes (0x004).
+        if (!substantive) {
+          const prior = getPrior(mappedId);
+          const mappedParentId = nativeId(source, node.parent_id);
+          const businessChanged =
+            !prior ||
+            prior.name !== node.name ||
+            prior.parent_id !== mappedParentId ||
+            (!node.is_folder &&
+              (prior.size !== node.size ||
+                prior.mtime !== node.mtime ||
+                (Boolean(node.content_hash) &&
+                  Boolean(prior.content_hash) &&
+                  prior.content_hash !== node.content_hash)));
+          if (!businessChanged) {
+            if (prior && !node.is_folder && prior.materialized !== node.materialized) {
+              silentEvents.push({
+                ...toEvent(node, dest.path, c.anchor, actions),
+                item_id: mappedId,
+                scope_key: dest.scope_key,
+                parent_id: mappedParentId,
+                silent_only: true,
+              });
+            }
+            continue;
+          }
+          actions = prior ? ['内容变更'] : ['新建'];
+        }
+
         const event = toEvent(node, dest.path, c.anchor, actions);
-        events.push({
+        const pushEvent: PushEvent = {
           ...event,
-          item_id: nativeId(source, node.id),
+          item_id: mappedId,
           scope_key: dest.scope_key,
           old_parent_id: nativeId(source, old_parent_id),
-          old_path: old?.path !== dest.path ? (old?.path ?? '') : '',
+          old_path: oldPath,
           tombstoned: deleted || !current,
           parent_id: nativeId(source, deleted ? old_parent_id : node.parent_id),
-        });
+        };
+        // Coalesce burst anchors for the exact same file state in a single poll window.
+        const dedupKey = `${mappedId}|${dest.path}|${oldPath}|${Number(pushEvent.tombstoned)}|${node.size}|${node.mtime}|${node.content_hash}`;
+        const existing = coalesced.get(dedupKey);
+        if (existing) {
+          existing.anchor = Math.max(existing.anchor ?? 0, pushEvent.anchor ?? 0);
+          existing.actions = [...new Set([...(existing.actions ?? []), ...(pushEvent.actions ?? [])])];
+          existing.materialized = pushEvent.materialized;
+          existing.synced_at = Math.max(existing.synced_at ?? 0, pushEvent.synced_at ?? 0);
+        } else {
+          coalesced.set(dedupKey, pushEvent);
+        }
       }
+      events.push(...coalesced.values(), ...silentEvents);
       events.sort(
         (a, b) => (a.anchor ?? 0) - (b.anchor ?? 0) || Number(b.is_folder) - Number(a.is_folder),
       );
