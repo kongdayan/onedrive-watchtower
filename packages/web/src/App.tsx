@@ -1,16 +1,196 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  Grid2X2,
+  Zap,
+  NotebookText,
+  FolderTree,
+  Star,
+  Settings2,
+  PanelLeft,
+  Search,
+  ShieldCheck,
+  RadioTower,
+  Database,
+} from 'lucide-react';
+import { useAppDispatch, useAppSelector } from './store/hooks';
+import { connect } from './store/live';
+import { setActiveView, type View } from './store/appSlice';
+import { cn, formatBytes, formatCount } from './lib/utils';
+import { Button } from './components/ui/button';
+import { Badge } from './components/ui/badge';
+import { Card } from './components/ui/card';
+import { Separator } from './components/ui/separator';
+import { Notifications, NotificationOverlay } from './components/NotificationOverlay';
+import { DocDiffSheet } from './components/DocDiffSheet';
+import { WatchDialog } from './components/WatchDialog';
+import { TagPulseView } from './views/TagPulseView';
+import { TeamMatrixView } from './views/TeamMatrixView';
+import { LiveUpdatesView } from './views/LiveUpdatesView';
+import { TagDigestView } from './views/TagDigestView';
+import { VirtualFinderView } from './views/VirtualFinderView';
+import { WatchlistView } from './views/WatchlistView';
+import { SettingsView } from './views/SettingsView';
+const pages = {
+  pulse: ['业务脉搏', Activity, TagPulseView],
+  matrix: ['团队热力矩阵', Grid2X2, TeamMatrixView],
+  updates: ['实时更新流', Zap, LiveUpdatesView],
+  digest: ['周报 / 简报', NotebookText, TagDigestView],
+  finder: ['云盘目录树', FolderTree, VirtualFinderView],
+  watchlist: ['已关注列表', Star, WatchlistView],
+  settings: ['数据源与配置', Settings2, SettingsView],
+} as const;
 export function App() {
+  const d = useAppDispatch();
+  const [collapsed, set] = useState(false);
+  const { activeView, scopes, watcher, sseConnected, perf, unreadWatched } = useAppSelector(
+    (s) => s.app,
+  );
+  const count = useAppSelector((s) => s.watchlist.items.length);
+  const [title, , Page] = pages[activeView];
+  const files = scopes.reduce((n, x) => n + x.total_files, 0);
+  const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
+  const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
+  const online = sseConnected && watcher?.online;
+  useEffect(connect, []);
+  function search() {
+    d(setActiveView('finder'));
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLInputElement>('#global-search')?.select();
+    });
+  }
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        document.querySelector('[role="dialog"]') ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return;
+      if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault();
+        search();
+      }
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
   return (
-    <div className="flex h-full items-center justify-center p-6">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Watchtower Foundation</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-muted-foreground">
-          Initializing Tag Pulse &amp; Cloud Drive Watchtower...
-        </CardContent>
-      </Card>
+    <div className="flex h-dvh overflow-hidden text-[13px] tabular-nums">
+      <aside
+        className={cn(
+          'flex shrink-0 flex-col border-r bg-muted/50 p-3',
+          collapsed ? 'w-16' : 'w-52 xl:w-56',
+        )}
+      >
+        <div className="mb-5 flex h-9 items-center gap-2 px-1 font-semibold tracking-tight text-base">
+          <span className="grid size-8 place-content-center rounded-lg bg-primary text-primary-foreground">
+            <RadioTower size={19} />
+          </span>
+          {!collapsed && 'Watchtower'}
+        </div>
+        <nav className="min-h-0 flex-1 overflow-auto">
+          {(Object.keys(pages) as View[]).map((k) => {
+            const [name, Icon] = pages[k];
+            return (
+              <div key={k}>
+                {k === 'finder' && <Separator className="my-5" />}
+                {!collapsed && (k === 'pulse' || k === 'finder') && (
+                  <p className="mx-3 mb-2 text-[11px] font-medium text-muted-foreground">
+                    {k === 'pulse' ? '业务洞察' : '云盘与关注'}
+                  </p>
+                )}
+                <button
+                  title={name}
+                  aria-current={k === activeView ? 'page' : undefined}
+                  onClick={() => d(setActiveView(k))}
+                  className={cn(
+                    'mb-1 flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2.5 text-left font-medium text-muted-foreground hover:bg-accent',
+                    activeView === k && 'border-border bg-card text-foreground shadow-xs',
+                  )}
+                >
+                  <Icon className={cn('size-4 shrink-0', activeView === k && 'text-blue-500')} />
+                  {!collapsed && (
+                    <>
+                      <div className="min-w-0 flex-1">
+                        {name}
+                        {k === 'finder' && (
+                          <p className="mt-1 truncate text-[10px] text-muted-foreground">
+                            {formatCount(files)} 文件 · {formatBytes(bytes)}
+                          </p>
+                        )}
+                      </div>
+                      {k === 'updates' &&
+                        (unreadWatched ? (
+                          <Badge className="bg-red-500 text-white">
+                            {unreadWatched > 999 ? '999+' : unreadWatched}
+                          </Badge>
+                        ) : (
+                          <Badge variant={online ? 'success' : 'secondary'}>LIVE</Badge>
+                        ))}
+                      {k === 'watchlist' && <Badge variant="outline">{count}</Badge>}
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </nav>
+        {!collapsed && (
+          <Card className="space-y-2 p-3 text-xs">
+            <div className="flex items-center gap-2 font-medium">
+              <Database size={14} />
+              索引概况
+            </div>
+            {[
+              ['索引节点', formatCount(perf?.indexed_nodes)],
+              ['仅云端', files ? ((100 * cloud) / files).toFixed(1) + '%' : '—'],
+              ['查询 P95', perf ? perf.query_p95_ms + ' ms' : '—'],
+            ].map(([key, value]) => (
+              <div className="flex justify-between" key={key}>
+                <span className="text-muted-foreground">{key}</span>
+                {value}
+              </div>
+            ))}
+          </Card>
+        )}
+      </aside>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 xl:px-6">
+          <Button variant="ghost" size="icon" aria-label="切换导航" onClick={() => set(!collapsed)}>
+            <PanelLeft />
+          </Button>
+          <Separator orientation="vertical" className="h-4" />
+          <h1 className="whitespace-nowrap text-sm font-semibold">{title}</h1>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={search}
+            className="mx-auto w-48 justify-start bg-background text-muted-foreground xl:w-72"
+          >
+            <Search />
+            搜索云盘文件<kbd className="ml-auto">⌘ K</kbd>
+          </Button>
+          <Badge variant="outline" className="text-muted-foreground">
+            <ShieldCheck size={13} />
+            只读 · 浏览零下载
+          </Badge>
+          <Badge
+            title={'SSE ' + (sseConnected ? '已连接' : '断开')}
+            variant={!sseConnected ? 'destructive' : online ? 'success' : 'warning'}
+          >
+            <span className="size-1.5 rounded-full bg-current" />
+            {!sseConnected ? '断开' : online ? '监听在线' : '等待心跳'}
+          </Badge>
+          <Notifications />
+        </header>
+        <div key={activeView} className="min-h-0 flex-1 overflow-auto">
+          <Page />
+        </div>
+      </main>
+      <NotificationOverlay />
+      <WatchDialog />
+      <DocDiffSheet />
     </div>
   );
 }

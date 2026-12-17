@@ -1,0 +1,139 @@
+import {
+  createAsyncThunk,
+  createSlice,
+  isRejected,
+  nanoid,
+  type PayloadAction,
+} from '@reduxjs/toolkit';
+import { api } from '@/api/client';
+import type { RootsResponse, UpdateEvent, WatcherStatus, PerfMetrics } from '@watchtower/shared';
+export type View = 'pulse' | 'matrix' | 'updates' | 'digest' | 'finder' | 'watchlist' | 'settings';
+export interface Target {
+  item_id: number;
+  name: string;
+  is_folder: boolean;
+}
+interface Toast {
+  id: string;
+  message?: string;
+  alert?: UpdateEvent;
+}
+interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
+  activeView: View;
+  sseConnected: boolean;
+  watcher: WatcherStatus | null;
+  perf: PerfMetrics | null;
+  unreadWatched: number;
+  toasts: Toast[];
+  alerts: UpdateEvent[];
+  activeDiffItemId: number | null;
+  watchDialogTarget: Target | null;
+  ready: boolean;
+}
+const initialState: AppState = {
+  activeView: 'pulse',
+  sseConnected: false,
+  watcher: null,
+  perf: null,
+  scopes: [],
+  meta: {},
+  unreadWatched: 0,
+  toasts: [],
+  alerts: [],
+  activeDiffItemId: null,
+  watchDialogTarget: null,
+  ready: false,
+};
+export const fetchRoots = createAsyncThunk('app/roots', api.roots);
+export const fetchAlerts = createAsyncThunk(
+  'app/alerts',
+  async () => (await api.updates({ watchedOnly: true, modifiedBy: '', action: '', tag: '' })).items,
+);
+export const markRead = createAsyncThunk('app/read', () => api.read());
+function mergeAlerts(state: AppState, events: UpdateEvent[]) {
+  state.alerts = [...new Map([...events, ...state.alerts].map((e) => [e.id, e])).values()]
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 12);
+}
+const appSlice = createSlice({
+  name: 'app',
+  initialState,
+  reducers: {
+    setActiveView(s, a: PayloadAction<View>) {
+      s.activeView = a.payload;
+    },
+    setConnected(s, a: PayloadAction<boolean>) {
+      s.sseConnected = a.payload;
+    },
+    setWatcher(s, a: PayloadAction<WatcherStatus>) {
+      s.watcher = a.payload;
+    },
+    setPerf(s, a: PayloadAction<PerfMetrics>) {
+      s.perf = a.payload;
+    },
+    setUnread(s, a: PayloadAction<number>) {
+      s.unreadWatched = a.payload;
+    },
+    openDiff(s, a: PayloadAction<number | null>) {
+      s.activeDiffItemId = a.payload;
+    },
+    openWatch(s, a: PayloadAction<Target | null>) {
+      s.watchDialogTarget = a.payload;
+    },
+    toast: {
+      prepare: (message: string) => ({ payload: { id: nanoid(), message } }),
+      reducer(s, a: PayloadAction<Toast>) {
+        s.toasts = [a.payload, ...s.toasts].slice(0, 5);
+      },
+    },
+    notify(s, a: PayloadAction<UpdateEvent[]>) {
+      const fresh = a.payload.filter((e) => !s.alerts.some((old) => old.id === e.id));
+      s.toasts = [...fresh.map((alert) => ({ id: 'event' + alert.id, alert })), ...s.toasts].slice(
+        0,
+        5,
+      );
+      mergeAlerts(s, a.payload);
+    },
+    dismiss(s, a: PayloadAction<string>) {
+      s.toasts = s.toasts.filter((t) => t.id !== a.payload);
+    },
+  },
+  extraReducers: (b) => {
+    b.addCase(fetchRoots.fulfilled, (s, { payload: p }) => {
+      s.scopes = p.scopes;
+      s.meta = p.meta;
+      s.watcher = p.watcher;
+      s.perf = p.perf;
+      s.unreadWatched = p.unread_watched;
+      s.ready = true;
+    })
+      .addCase(fetchAlerts.fulfilled, (s, a) => mergeAlerts(s, a.payload))
+      .addCase(markRead.fulfilled, (s, a) => {
+        s.unreadWatched = a.payload.unread_watched;
+        s.alerts.forEach((e) => {
+          e.is_read = true;
+        });
+        s.toasts = s.toasts.filter((t) => !t.alert);
+      })
+      .addMatcher(isRejected, (s, a) => {
+        if (!a.meta.aborted && !a.meta.condition)
+          s.toasts = [
+            { id: a.meta.requestId, message: a.error.message || '加载失败，请重试' },
+            ...s.toasts,
+          ].slice(0, 5);
+      });
+  },
+});
+export const {
+  setActiveView,
+  setConnected,
+  setWatcher,
+  setPerf,
+  setUnread,
+  openDiff,
+  openWatch,
+  toast,
+  notify,
+  dismiss,
+} = appSlice.actions;
+export default appSlice.reducer;

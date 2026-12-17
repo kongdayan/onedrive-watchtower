@@ -1,0 +1,441 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  ChevronRight,
+  Cloud,
+  HardDrive,
+  Search,
+  Star,
+  Clock,
+  Database,
+  LoaderCircle,
+  X,
+} from 'lucide-react';
+import type { TreeItem } from '@watchtower/shared';
+import type { Ordering } from '@/api/client';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { openDiff, openWatch, setActiveView, toast } from '@/store/appSlice';
+import {
+  type Column,
+  selectRow,
+  openScope,
+  jumpToItem,
+  smartSearch,
+  setSearchQuery,
+  setOrdering,
+  loadMore,
+} from '@/store/finderSlice';
+import { Choice, Empty, FileIcon, Segments, Tags } from '@/components/Common';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { cn, formatBytes, formatTimestamp, formatCount, canDiff } from '@/lib/utils';
+
+function Inspector({ item }: { item: TreeItem }) {
+  const d = useAppDispatch();
+  const watch = useAppSelector((s) => s.watchlist.items.find((w) => w.item_id === item.id));
+  const inherited = useAppSelector((s) => s.finder.inheritedWatches);
+  const settings = useAppSelector((s) => s.settings.settings);
+  const fields = [
+    ['大小', formatBytes(item.size)],
+    ...(item.is_folder
+      ? [
+          ['直接子项', formatCount(item.direct_children)],
+          ['递归文件', formatCount(item.total_files)],
+          ['递归文件夹', formatCount(item.total_folders)],
+          ['仅云端文件', formatCount(item.cloud_only_files)],
+        ]
+      : []),
+    ['更新人', item.modified_by],
+    ['创建人', item.created_by],
+    ['修改时间', formatTimestamp(item.mtime)],
+    ['创建时间', formatTimestamp(item.ctime)],
+    ['内容哈希', item.content_hash],
+    ['eTag', item.etag],
+  ];
+  return (
+    <div className="space-y-4 p-4">
+      <div className="flex items-center gap-2">
+        <FileIcon folder={item.is_folder} />
+        <h3 className="break-all">{item.name}</h3>
+      </div>
+      <div className="line">
+        <Badge variant="outline">{item.is_folder ? '文件夹' : item.ext || '文件'}</Badge>
+        {item.materialized ? (
+          <Badge variant="secondary">
+            <HardDrive size={13} />
+            已缓存
+          </Badge>
+        ) : (
+          <Badge variant="info">
+            <Cloud size={13} />
+            仅云端
+          </Badge>
+        )}
+      </div>
+      <Button
+        className="h-9 w-full shrink-0 px-2 text-xs"
+        onClick={() =>
+          d(openWatch({ item_id: item.id, is_folder: !!item.is_folder, name: item.name }))
+        }
+      >
+        <Star className={watch ? 'fill-amber-400 text-amber-400' : ''} />
+        {watch ? '编辑关注' : item.is_folder ? '关注此文件夹' : '关注此文件'}并设置 Tag / 备注
+      </Button>
+      {watch && (
+        <div className="space-y-2">
+          <Tags tags={watch.tags} />
+          <p className="sub break-all">{watch.description}</p>
+        </div>
+      )}
+      {canDiff(item, settings?.maxDiffFileSizeMb) && (
+        <Button
+          className="h-9 w-full px-2 text-xs"
+          variant="outline"
+          onClick={() => d(openDiff(item.id))}
+        >
+          按需查看正文 Diff{settings?.autoEvictAfterDiff ? '（阅后释放）' : ''}
+        </Button>
+      )}
+      <dl className="space-y-3 border-t pt-4 text-xs">
+        {fields.map(([k, v]) => (
+          <div className="flex gap-3" key={k}>
+            <dt className="w-16 shrink-0 text-muted-foreground">{k}</dt>
+            <dd className="min-w-0 flex-1 break-all text-right">{v || '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      {inherited.map((w) => (
+        <div className="space-y-1 border-t pt-3" key={w.id}>
+          <p className="sub break-all">继承关注 · {w.name}</p>
+          <Tags tags={w.tags} />
+        </div>
+      ))}
+    </div>
+  );
+}
+const rowHeight = 34;
+function MillerColumn({
+  column: c,
+  index,
+  watched,
+}: {
+  column: Column;
+  index: number;
+  watched: Set<number>;
+}) {
+  const d = useAppDispatch();
+  const [width, resize] = useState(242);
+  const [top, scroll] = useState(0);
+  const [height, setHeight] = useState(800);
+  const list = useRef<HTMLDivElement>(null);
+  const drag = useRef(0);
+  const start = Math.max(0, Math.floor(top / rowHeight) - 6);
+  const selected = c.items.findIndex((i) => i.id === c.selected);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHeight(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const el = list.current;
+    if (!el || selected < 0) return;
+    if (selected * rowHeight < el.scrollTop) el.scrollTop = selected * rowHeight;
+    if ((selected + 1) * rowHeight > el.scrollTop + el.clientHeight)
+      el.scrollTop = (selected + 1) * rowHeight - el.clientHeight;
+  }, [selected]);
+  return (
+    <div className="relative flex shrink-0 flex-col border-r" style={{ width }}>
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b bg-muted/50 px-3 text-xs">
+        <b className="truncate" title={c.title}>
+          {c.title}
+        </b>
+        <span className="sub">{formatCount(c.total)}</span>
+      </div>
+      <div
+        ref={list}
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(e) => scroll(e.currentTarget.scrollTop)}
+      >
+        <div style={{ height: c.items.length * rowHeight, paddingTop: start * rowHeight }}>
+          {c.items.slice(start, start + Math.ceil(height / rowHeight) + 12).map((item) => (
+            <button
+              key={item.id}
+              className={cn(
+                'flex w-full items-center gap-2 px-3 text-left hover:bg-muted',
+                item.id === c.selected &&
+                  'bg-blue-500/15 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300',
+              )}
+              style={{ height: rowHeight }}
+              title={item.name}
+              onClick={() => d(selectRow({ item, index }))}
+              onDoubleClick={() => {
+                if (!item.is_folder) d(toast('只读模式，无法打开文件。浏览目录不会下载正文。'));
+              }}
+            >
+              <FileIcon folder={item.is_folder} />
+              <span className="flex-1 truncate">{item.name}</span>
+              {watched.has(item.id) && <span className="text-amber-500">★</span>}
+              {item.is_folder ? (
+                <ChevronRight size={13} />
+              ) : (
+                !item.materialized && <Cloud size={13} className="text-muted-foreground" />
+              )}
+            </button>
+          ))}
+        </div>
+        {!c.items.length && <p className="sub p-4">没有匹配的项目</p>}
+        {c.more && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full"
+            disabled={!!c.pending}
+            onClick={() => d(loadMore(index))}
+          >
+            加载更多 · {c.offset} / {c.total}
+          </Button>
+        )}
+      </div>
+      <div
+        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none hover:bg-blue-500/30"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = e.clientX - width;
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId))
+            resize(Math.max(170, Math.min(600, e.clientX - drag.current)));
+        }}
+      />
+    </div>
+  );
+}
+export function VirtualFinderView() {
+  const d = useAppDispatch();
+  const {
+    columns,
+    activeScopeKey,
+    focusedColIndex,
+    selectedItem,
+    smartMode,
+    searchQuery,
+    searchResults,
+    loading,
+    sort,
+    order,
+    filter,
+    request,
+  } = useAppSelector((s) => s.finder);
+  const scopes = useAppSelector((s) => s.app.scopes);
+  const watches = useAppSelector((s) => s.watchlist.items);
+  const watched = new Set(watches.map((w) => w.item_id));
+  const pane = useRef<HTMLDivElement>(null);
+  const scope = scopes.find((s) => s.scope_key === activeScopeKey) ?? scopes[0];
+  useEffect(() => {
+    if (scope && !request && !columns.length && !loading && !smartMode && !searchQuery)
+      d(openScope(scope));
+  }, [d, scope, request, columns.length, loading, smartMode, searchQuery]);
+  useEffect(() => {
+    if (!searchQuery.trim() || smartMode) return;
+    const timer = setTimeout(() => d(smartSearch({ mode: 'search', q: searchQuery })), 280);
+    return () => clearTimeout(timer);
+  }, [d, searchQuery, smartMode]);
+  useEffect(() => {
+    const el = pane.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [columns.length, activeScopeKey, selectedItem?.id, smartMode]);
+  function change(v: Partial<Ordering>) {
+    d(setOrdering(v));
+    const folder = selectedItem?.is_folder ? selectedItem.id : selectedItem?.parent_id;
+    if (folder != null && folder !== scope?.root_id) d(jumpToItem(folder));
+    else if (scope) d(openScope(scope));
+  }
+  function key(e: KeyboardEvent) {
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    const col = columns[focusedColIndex];
+    if (!col) return;
+    const pos = col.items.findIndex((i) => i.id === col.selected);
+    const index = focusedColIndex + (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0);
+    const target = columns[index];
+    if (!target) return;
+    const item =
+      index < focusedColIndex
+        ? target.items.find((i) => i.id === target.selected)
+        : target.items[
+            index > focusedColIndex ? 0 : Math.max(0, pos + (e.key === 'ArrowDown' ? 1 : -1))
+          ];
+    if (item) d(selectRow({ index, item }));
+    else if (target.more) d(loadMore(index));
+  }
+  const path = columns.flatMap((c) => c.items.find((i) => i.id === c.selected)?.name ?? []);
+  return (
+    <div className="flex h-full min-h-[420px] flex-col">
+      <div className="shrink-0 space-y-2 border-b px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1 overflow-auto">
+            <Segments
+              value={scope?.scope_key ?? ''}
+              options={scopes.map((s) => [s.scope_key, s.display_name])}
+              onChange={(k) => {
+                const next = scopes.find((s) => s.scope_key === k);
+                if (next) d(openScope(next));
+              }}
+            />
+          </div>
+          <div className="relative w-64">
+            <Search size={15} className="absolute left-3 top-2.5 text-muted-foreground" />
+            <Input
+              className="px-9"
+              id="global-search"
+              aria-label="搜索云盘"
+              placeholder="全局搜索文件或目录"
+              value={searchQuery}
+              onChange={(e) => d(setSearchQuery(e.target.value))}
+            />
+            {(searchQuery || smartMode) && (
+              <Button
+                className="absolute top-0.5 right-1"
+                variant="ghost"
+                size="icon"
+                aria-label="返回目录"
+                onClick={() => d(setSearchQuery(''))}
+              >
+                <X />
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="line">
+          <Segments
+            value={filter}
+            options={[
+              ['all', '全部'],
+              ['cloud', '仅云端'],
+              ['local', '已缓存'],
+            ]}
+            onChange={(v) => change({ filter: v as Ordering['filter'] })}
+          />
+          <Choice
+            label="排序"
+            width="w-32"
+            value={sort + order}
+            options={[
+              ['nameasc', '名称 A–Z'],
+              ['namedesc', '名称 Z–A'],
+              ['mtimedesc', '最近修改'],
+              ['mtimeasc', '最早修改'],
+              ['sizedesc', '从大到小'],
+              ['sizeasc', '从小到大'],
+            ]}
+            onChange={(v) => {
+              const order = v.endsWith('asc') ? 'asc' : 'desc';
+              change({ sort: v.slice(0, -order.length) as Ordering['sort'], order });
+            }}
+          />
+          <Button
+            size="sm"
+            variant={smartMode === 'recent' ? 'default' : 'ghost'}
+            onClick={() =>
+              d(smartMode === 'recent' ? setSearchQuery('') : smartSearch({ mode: 'recent' }))
+            }
+          >
+            <Clock />
+            最近 72h
+          </Button>
+          <Button
+            size="sm"
+            variant={smartMode === 'large' ? 'default' : 'ghost'}
+            onClick={() =>
+              d(smartMode === 'large' ? setSearchQuery('') : smartSearch({ mode: 'large' }))
+            }
+          >
+            <Database />
+            大文件 &gt;50MB
+          </Button>
+          {loading && <LoaderCircle className="size-4 animate-spin" />}
+        </div>
+      </div>
+      {smartMode ? (
+        <div className="min-h-0 flex-1 overflow-auto bg-card">
+          {searchResults.map((i) => (
+            <button
+              key={i.id}
+              className="flex w-full items-center gap-3 border-b px-5 py-3 text-left hover:bg-muted"
+              onClick={() => d(jumpToItem(i.id))}
+              onDoubleClick={() => {
+                if (!i.is_folder) d(toast('只读模式，不会打开文件'));
+              }}
+            >
+              <FileIcon folder={i.is_folder} />
+              <div className="min-w-0 flex-1">
+                <b className="block truncate">{i.name}</b>
+                <p className="sub truncate">{i.path}</p>
+              </div>
+              {watched.has(i.id) && <span className="text-amber-500">★</span>}
+              {formatBytes(i.size)}
+              <ChevronRight size={14} />
+            </button>
+          ))}
+          {!searchResults.length && <Empty busy={loading}>暂无结果</Empty>}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 bg-card">
+          <div
+            ref={pane}
+            tabIndex={0}
+            onKeyDown={key}
+            className="flex min-w-0 flex-1 overflow-x-auto"
+          >
+            {columns.map((c, i) => (
+              <MillerColumn column={c} index={i} watched={watched} key={c.parent} />
+            ))}
+            {!columns.length && (
+              <div className="m-auto">
+                <Empty busy={loading}>
+                  {scope ? (
+                    <Button onClick={() => d(openScope(scope))}>重新打开目录</Button>
+                  ) : (
+                    <Button onClick={() => d(setActiveView('settings'))}>配置云盘数据源</Button>
+                  )}
+                </Empty>
+              </div>
+            )}
+          </div>
+          <aside className="w-64 shrink-0 overflow-auto border-l bg-background xl:w-80">
+            {selectedItem ? (
+              <Inspector item={selectedItem} />
+            ) : (
+              <div className="p-4">
+                {scope && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => d(jumpToItem(scope.root_id))}
+                  >
+                    <FileIcon folder />
+                    查看根目录与关注设置
+                  </Button>
+                )}
+                <Empty>选择项目查看只读元数据</Empty>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+      <footer className="flex h-9 shrink-0 items-center gap-3 border-t px-4 text-xs">
+        <p className="flex-1 truncate" title={path.join('/')}>
+          {smartMode
+            ? '全局结果 · ' + searchResults.length + ' 项'
+            : [scope?.display_name, ...path].join(' / ')}
+        </p>
+        <span className="sub">
+          只读分栏 · {formatCount(scope?.total_files)} 文件 · {formatBytes(scope?.total_size ?? 0)}
+        </span>
+      </footer>
+    </div>
+  );
+}
