@@ -5,6 +5,7 @@ import type {
   DigestResponse,
   DiscoveredDriveSource,
   DocDiffResult,
+  DocPreviewResult,
   ItemDetailResponse,
   PerfMetrics,
   RootsResponse,
@@ -94,7 +95,24 @@ export const api = {
   matrix: (days: number) =>
     request<TeamMatrixResponse>('analytics/team-matrix?window_days=' + days),
   diff: (id: number) =>
-    request<{ result: DocDiffResult | null; supported: boolean; reason?: string }>('diff/' + id),
+    request<{
+      result: DocDiffResult | null;
+      supported: boolean;
+      reason?: string;
+      item?: {
+        id: number;
+        name: string;
+        path: string;
+        ext: string;
+        size: number;
+        modified_by: string;
+        materialized: boolean;
+        mtime: number;
+      };
+      has_snapshot?: boolean;
+      snapshot_updated_at?: number | null;
+    }>('diff/' + id),
+  preview: (id: number) => request<DocPreviewResult>('preview/' + id, 'POST'),
   analyze: (id: number) => request<DocDiffResult>('diff/' + id + '/analyze', 'POST'),
   digest: (body: DigestRequest) => request<DigestResponse>('digest/generate', 'POST', body),
   send: ({ title, markdown }: DigestResponse) =>

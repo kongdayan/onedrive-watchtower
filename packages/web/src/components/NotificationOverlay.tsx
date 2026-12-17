@@ -7,7 +7,7 @@ import { dismiss, markRead } from '@/store/appSlice';
 import { formatBytes, formatTimeShort } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
-import { Action, Diff, Jump, Tags } from './Common';
+import { Action, Diff, Jump, Preview, Tags } from './Common';
 function Alert({ event: e }: { event: UpdateEvent }) {
   return (
     <div className="space-y-2 text-xs">
@@ -30,8 +30,9 @@ function Alert({ event: e }: { event: UpdateEvent }) {
         {e.modified_by} · {formatBytes(e.size)} · {formatTimeShort(e.synced_at)}
       </p>
       {!e.tombstoned && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Jump id={e.item_id} />
+          {!e.is_folder && <Preview id={e.item_id} />}
           {!e.is_folder && <Diff id={e.item_id} />}
         </div>
       )}

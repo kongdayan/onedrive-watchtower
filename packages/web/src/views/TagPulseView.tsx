@@ -17,7 +17,7 @@ import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchTagPulse, setWindowDays } from '@/store/pulseSlice';
 import { defaultFilters, setFilters } from '@/store/updatesSlice';
 import { setActiveView, openDiff, openWatch } from '@/store/appSlice';
-import { Action, Diff, Empty, Jump, Segments, Tags } from '@/components/Common';
+import { Action, Diff, Empty, Jump, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -272,7 +272,10 @@ export function TagPulseView() {
                         {f.modifiers.join('、')}
                       </span>
                       <Tags tags={f.tags} />
-                      <Diff id={f.item_id} />
+                      <div className="flex items-center gap-1 whitespace-nowrap">
+                        <Preview id={f.item_id} label="预览" />
+                        <Diff id={f.item_id} label="左右对比" />
+                      </div>
                     </div>
                   ))}
                   {!data.hotspots.length && <p className="sub p-5">暂无反复编辑的文件</p>}
@@ -285,10 +288,10 @@ export function TagPulseView() {
       {perf && (
         <footer className="heading sub border-t pt-4">
           <span>
-            查询 P50 / P95 {perf.query_p50_ms} / {perf.query_p95_ms} ms
+            查询 P50 / P95 {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
           </span>
           <span>索引节点 {formatCount(perf.indexed_nodes)}</span>
-          <span>RSS {perf.rss_mb} MB</span>
+          <span>RSS {perf.rss_mb.toFixed(1)} MB</span>
           <span>
             运行 {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
           </span>

@@ -9,7 +9,10 @@ import type {
   DiffLine,
   DiffStructuredSummary,
   DocDiffResult,
+  DocPreviewResult,
   LlmConfig,
+  PreviewSheet,
+  SplitDiffRow,
   TreeItem,
 } from '@watchtower/shared';
 
@@ -28,11 +31,16 @@ export const SUPPORTED_DIFF_EXTENSIONS = new Set([
   'xml',
   'docx',
   'xlsx',
+  'xlsm',
   'pptx',
   'pdf',
 ]);
 
 const TEXT_LIMIT = 200_000;
+const PREVIEW_CACHE_LIMIT = 120_000;
+const MAX_PREVIEW_SHEETS = 20;
+const MAX_PREVIEW_ROWS_PER_SHEET = 200;
+const MAX_PREVIEW_COLS_PER_SHEET = 50;
 const extension = (ext: string) => ext.toLowerCase().replace(/^\./, '');
 
 export function isDiffSupported(
@@ -65,10 +73,17 @@ function runs(xml: string): string {
   ).join('');
 }
 
-function worksheet(xml: string, shared: string[]): string {
-  const rows: string[] = [];
+function worksheetData(
+  xml: string,
+  shared: string[],
+): { text: string; rows: string[][]; totalRows: number; truncated: boolean } {
+  const textRows: string[] = [];
+  const tableRows: string[][] = [];
+  let totalRows = 0;
+  let truncated = false;
   let length = 0;
   for (const row of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    totalRows++;
     const cells: string[] = [];
     const start = length;
     for (const cell of (row[1] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
@@ -79,25 +94,141 @@ function worksheet(xml: string, shared: string[]): string {
         ? [...ref].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1
         : cells.length;
       const raw = /<v\b[^>]*>([^<]*)<\/v>/.exec(data)?.[1];
+      const formula = /<f\b[^>]*>([^<]*)<\/f>/.exec(data)?.[1];
       const value =
         raw === undefined
-          ? runs(data)
+          ? runs(data) || (formula ? `=${decodeXml(formula)}` : '')
           : /\bt="s"/.test(attrs)
             ? (shared[Number(raw)] ?? '')
             : decodeXml(raw);
-      cells[column] = value.slice(0, TEXT_LIMIT - length);
+      cells[column] = value.slice(0, Math.max(0, TEXT_LIMIT - length));
       length += cells[column].length + 1;
       if (length >= TEXT_LIMIT) break;
     }
-    const line = cells.join('\t');
-    rows.push(line);
+    const normalizedCells = Array.from({ length: cells.length }, (_, idx) => cells[idx] ?? '');
+    if (tableRows.length < MAX_PREVIEW_ROWS_PER_SHEET) {
+      tableRows.push(normalizedCells.slice(0, MAX_PREVIEW_COLS_PER_SHEET));
+    } else {
+      truncated = true;
+    }
+    const line = normalizedCells.join('\t');
+    textRows.push(line);
     length = start + line.length + 1;
-    if (length >= TEXT_LIMIT) break;
+    if (length >= TEXT_LIMIT) {
+      truncated = true;
+      break;
+    }
   }
-  return rows.join('\n');
+  return { text: textRows.join('\n'), rows: tableRows, totalRows, truncated };
 }
 
-async function officeText(ext: string, buffer: Buffer): Promise<string> {
+function makePreviewSheet(
+  name: string,
+  rawRows: string[][],
+  totalRows: number,
+  truncated: boolean,
+): PreviewSheet {
+  const maxCols = Math.min(
+    MAX_PREVIEW_COLS_PER_SHEET,
+    rawRows.reduce((m, r) => Math.max(m, r.length), 0),
+  );
+  const pad = (r: string[]) => Array.from({ length: maxCols }, (_, i) => r[i] ?? '');
+  const first = rawRows[0];
+  const hasHeader = Boolean(first && first.some((c) => c.trim().length > 0));
+  const headers = hasHeader
+    ? pad(first ?? [])
+    : Array.from({ length: maxCols }, (_, i) => `列 ${i + 1}`);
+  const body = (hasHeader ? rawRows.slice(1) : rawRows).map(pad);
+  return { name, headers, rows: body, total_rows: totalRows, truncated };
+}
+
+function parseCsvSheet(text: string): PreviewSheet {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  let totalRows = 0;
+  let truncated = false;
+  const pushRow = () => {
+    totalRows++;
+    if (rows.length < MAX_PREVIEW_ROWS_PER_SHEET) {
+      rows.push(row.slice(0, MAX_PREVIEW_COLS_PER_SHEET));
+    } else {
+      truncated = true;
+    }
+    row = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      field = '';
+      pushRow();
+    } else if (ch !== '\r') {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    pushRow();
+  }
+  return makePreviewSheet('CSV 数据表', rows, totalRows, truncated);
+}
+
+async function resolveWorkbookSheets(
+  zip: JSZip,
+  xmlFn: (name: string) => Promise<string>,
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (!zip.file('xl/workbook.xml') || !zip.file('xl/_rels/workbook.xml.rels')) return map;
+  try {
+    const [workbookXml, relsXml] = await Promise.all([
+      xmlFn('xl/workbook.xml'),
+      xmlFn('xl/_rels/workbook.xml.rels'),
+    ]);
+    const relTarget = new Map<string, string>();
+    for (const m of relsXml.matchAll(/<Relationship\b([^>]+)\/?>/g)) {
+      const attrs = m[1] ?? '';
+      const id = /\bId="([^"]+)"/.exec(attrs)?.[1];
+      const target = /\bTarget="([^"]+)"/.exec(attrs)?.[1];
+      if (!id || !target) continue;
+      const clean = target.replace(/^\/+/, '');
+      const fullPath = clean.startsWith('xl/') ? clean : `xl/${clean.replace(/^\.\//, '')}`;
+      relTarget.set(id, fullPath);
+    }
+    for (const m of workbookXml.matchAll(/<sheet\b([^>]+)\/?>/g)) {
+      const attrs = m[1] ?? '';
+      const name = /\bname="([^"]+)"/.exec(attrs)?.[1];
+      const rid = /\b(?:r:)?id="([^"]+)"/.exec(attrs)?.[1];
+      const target = rid ? relTarget.get(rid) : undefined;
+      if (name && target) map.set(target, decodeXml(name));
+    }
+  } catch {
+    /* Fall back to numbered Sheet labels if workbook relationships are non-standard. */
+  }
+  return map;
+}
+
+async function officeContent(
+  ext: string,
+  buffer: Buffer,
+): Promise<{ text: string; sheets?: PreviewSheet[] }> {
   const zip = await JSZip.loadAsync(buffer);
   // Bound the inflated XML independently of the input file size.
   let remaining = 32 * 1024 ** 2;
@@ -120,13 +251,14 @@ async function officeText(ext: string, buffer: Buffer): Promise<string> {
   }
   if (ext === 'docx') {
     const doc = await xml('word/document.xml');
-    return Array.from(doc.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g), (m) =>
+    const text = Array.from(doc.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g), (m) =>
       runs(
         (m[1] ?? '')
           .replace(/<w:tab\s*\/>/g, '<w:t>\t</w:t>')
           .replace(/<w:br\s*\/>/g, '<w:t>\n</w:t>'),
       ),
     ).join('\n');
+    return { text };
   }
   const slides = ext === 'pptx';
   const shared =
@@ -136,22 +268,34 @@ async function officeText(ext: string, buffer: Buffer): Promise<string> {
           (m) => runs(m[1] ?? ''),
         )
       : [];
+  const sheetNames = slides ? new Map<string, string>() : await resolveWorkbookSheets(zip, xml);
   const pattern = slides ? /^ppt\/slides\/slide(\d+)\.xml$/ : /^xl\/worksheets\/sheet(\d+)\.xml$/;
   const parts = zip
     .file(pattern)
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   let result = '';
+  const sheets: PreviewSheet[] = [];
   for (const part of parts) {
     const data = await xml(part.name);
-    const content = slides
-      ? Array.from(data.matchAll(/<a:t\b[^>]*>([^<]*)<\/a:t>/g), (m) => decodeXml(m[1] ?? '')).join(
-          '\n',
-        )
-      : worksheet(data, shared);
-    result += `--- ${slides ? 'Slide' : 'Sheet'} ${pattern.exec(part.name)?.[1]} ---\n${content}\n`;
+    const num = pattern.exec(part.name)?.[1] ?? '';
+    if (slides) {
+      const content = Array.from(data.matchAll(/<a:t\b[^>]*>([^<]*)<\/a:t>/g), (m) =>
+        decodeXml(m[1] ?? ''),
+      ).join('\n');
+      result += `--- Slide ${num} ---\n${content}\n`;
+    } else {
+      const named = sheetNames.get(part.name);
+      const sheetName = named ?? `Sheet ${num}`;
+      const headerLabel = named ? `Sheet: ${named}` : `Sheet ${num}`;
+      const parsed = worksheetData(data, shared);
+      result += `--- ${headerLabel} ---\n${parsed.text}\n`;
+      if (sheets.length < MAX_PREVIEW_SHEETS) {
+        sheets.push(makePreviewSheet(sheetName, parsed.rows, parsed.totalRows, parsed.truncated));
+      }
+    }
     if (result.length >= TEXT_LIMIT) break;
   }
-  return result.trimEnd();
+  return { text: result.trimEnd(), ...(sheets.length ? { sheets } : {}) };
 }
 
 function pdfString(token: string): string {
@@ -245,20 +389,171 @@ function pdfText(buffer: Buffer): string {
   return (output || fallback).trim();
 }
 
-export async function extractTextFromBuffer(ext: string, buffer: Buffer): Promise<string> {
+export async function extractDocumentContent(
+  ext: string,
+  buffer: Buffer,
+): Promise<{ text: string; sheets?: PreviewSheet[] }> {
   ext = extension(ext);
   if (!SUPPORTED_DIFF_EXTENSIONS.has(ext)) throw new Error('暂不支持该文件格式');
-  const text = ['docx', 'xlsx', 'pptx'].includes(ext)
-    ? await officeText(ext, buffer)
+  const raw = ['docx', 'xlsx', 'xlsm', 'pptx'].includes(ext)
+    ? await officeContent(ext, buffer)
     : ext === 'pdf'
-      ? pdfText(buffer)
-      : buffer.toString('utf8');
-  return text
+      ? { text: pdfText(buffer) }
+      : { text: buffer.toString('utf8') };
+  const text = raw.text
     .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n')
     .replaceAll('\0', '')
     .slice(0, TEXT_LIMIT)
     .replace(/[\uD800-\uDBFF]$/, '');
+  const sheets = raw.sheets ?? (ext === 'csv' && text.trim() ? [parseCsvSheet(text)] : undefined);
+  return { text, ...(sheets ? { sheets } : {}) };
+}
+
+export async function extractTextFromBuffer(ext: string, buffer: Buffer): Promise<string> {
+  return (await extractDocumentContent(ext, buffer)).text;
+}
+
+export function computeSplitDiffRows(
+  oldText: string | null,
+  newText: string,
+  { maxRows = 600, context = 3 }: { maxRows?: number; context?: number } = {},
+): SplitDiffRow[] {
+  const before = oldText ?? '';
+  const changes = diffLines(before, newText, { timeout: 750, ignoreNewlineAtEof: true }) ?? [
+    { value: before, removed: true, added: false },
+    { value: newText, removed: false, added: true },
+  ];
+  const rows: SplitDiffRow[] = [];
+  let oldLine = 1;
+  let newLine = 1;
+  const push = (row: SplitDiffRow) => {
+    if (rows.length < maxRows) rows.push(row);
+  };
+  const splitParts = (value: string) => value.replace(/\n$/, '').split('\n');
+
+  if (oldText !== null && changes.length === 1 && !changes[0]?.added && !changes[0]?.removed) {
+    const parts = changes[0]?.value ? splitParts(changes[0].value) : [];
+    const shown = Math.min(parts.length, Math.min(120, maxRows));
+    for (let k = 0; k < shown; k++) {
+      const line = parts[k] ?? '';
+      push({ type: 'context', old_line: k + 1, new_line: k + 1, old_text: line, new_text: line });
+    }
+    if (parts.length > shown) {
+      const rest = parts.length - shown;
+      const note = `… 其余 ${rest} 行均未变化 …`;
+      push({ type: 'hunk', old_line: null, new_line: null, old_text: note, new_text: note });
+    }
+    return rows;
+  }
+
+  for (let i = 0; i < changes.length; i++) {
+    const change = changes[i];
+    if (!change?.value) continue;
+    const next = changes[i + 1];
+    if (change.removed && next?.added) {
+      const rem = splitParts(change.value);
+      const add = splitParts(next.value);
+      const paired = Math.max(rem.length, add.length);
+      for (let k = 0; k < paired; k++) {
+        const hasRem = k < rem.length;
+        const hasAdd = k < add.length;
+        const oLine = hasRem ? oldLine++ : null;
+        const nLine = hasAdd ? newLine++ : null;
+        if (hasRem && hasAdd) {
+          push({
+            type: 'modified',
+            old_line: oLine,
+            new_line: nLine,
+            old_text: rem[k] ?? '',
+            new_text: add[k] ?? '',
+          });
+        } else if (hasRem) {
+          push({
+            type: 'removed',
+            old_line: oLine,
+            new_line: null,
+            old_text: rem[k] ?? '',
+            new_text: '',
+          });
+        } else {
+          push({
+            type: 'added',
+            old_line: null,
+            new_line: nLine,
+            old_text: '',
+            new_text: add[k] ?? '',
+          });
+        }
+      }
+      i++;
+      continue;
+    }
+
+    const parts = splitParts(change.value);
+    if (change.removed) {
+      for (const text of parts) {
+        push({
+          type: 'removed',
+          old_line: oldLine++,
+          new_line: null,
+          old_text: text,
+          new_text: '',
+        });
+      }
+    } else if (change.added) {
+      for (const text of parts) {
+        push({
+          type: 'added',
+          old_line: null,
+          new_line: newLine++,
+          old_text: '',
+          new_text: text,
+        });
+      }
+    } else {
+      const leading = i > 0 ? context : 0;
+      const trailing = i + 1 < changes.length ? context : 0;
+      if (parts.length <= leading + trailing) {
+        for (const text of parts) {
+          push({
+            type: 'context',
+            old_line: oldLine++,
+            new_line: newLine++,
+            old_text: text,
+            new_text: text,
+          });
+        }
+      } else {
+        for (let k = 0; k < leading; k++) {
+          const text = parts[k] ?? '';
+          push({
+            type: 'context',
+            old_line: oldLine++,
+            new_line: newLine++,
+            old_text: text,
+            new_text: text,
+          });
+        }
+        const skipped = parts.length - leading - trailing;
+        oldLine += skipped;
+        newLine += skipped;
+        const note = `… 省略 ${skipped} 行未变更内容 …`;
+        push({ type: 'hunk', old_line: null, new_line: null, old_text: note, new_text: note });
+        for (let k = parts.length - trailing; k < parts.length; k++) {
+          const text = parts[k] ?? '';
+          push({
+            type: 'context',
+            old_line: oldLine++,
+            new_line: newLine++,
+            old_text: text,
+            new_text: text,
+          });
+        }
+      }
+    }
+  }
+  return rows;
 }
 
 export function computeUnifiedDiff(oldText: string | null, newText: string) {
@@ -483,19 +778,17 @@ type DiffItem = Pick<TreeItem, 'id' | 'name' | 'ext' | 'size' | 'modified_by' | 
   path: string;
 };
 
-export async function analyzeDocumentDiff({
-  stateDb,
+async function readAndEvictLocalFile({
   item,
   localFilePath,
   settings,
   evictFn = evictFileToCloud,
 }: {
-  stateDb: DatabaseSync;
   item: DiffItem;
   localFilePath: string | null;
   settings: AppSettings;
   evictFn?: typeof evictFileToCloud;
-}): Promise<DocDiffResult> {
+}) {
   const validate = (size: number) => {
     const check = isDiffSupported(item.ext, size, settings.maxDiffFileSizeMb);
     if (!check.supported) throw new Error(check.reason);
@@ -521,12 +814,104 @@ export async function analyzeDocumentDiff({
     }
   }
   validate(buffer.length);
-  const newText = await extractTextFromBuffer(item.ext, buffer);
+  return { buffer, wasCloudOnly, eviction };
+}
+
+export async function previewDocument({
+  stateDb,
+  item,
+  localFilePath,
+  settings,
+  evictFn = evictFileToCloud,
+}: {
+  stateDb: DatabaseSync;
+  item: DiffItem;
+  localFilePath: string | null;
+  settings: AppSettings;
+  evictFn?: typeof evictFileToCloud;
+}): Promise<DocPreviewResult> {
+  const { buffer, wasCloudOnly, eviction } = await readAndEvictLocalFile({
+    item,
+    localFilePath,
+    settings,
+    evictFn,
+  });
+  const extracted = await extractDocumentContent(item.ext, buffer);
   const previous = stateDb
-    .prepare('SELECT text_content FROM doc_snapshots WHERE item_id=?')
+    .prepare('SELECT text_content, updated_at, modified_by FROM doc_snapshots WHERE item_id=?')
     .get(item.id);
   const oldText = typeof previous?.text_content === 'string' ? previous.text_content : null;
+  const previousAnalyzedAt = typeof previous?.updated_at === 'number' ? previous.updated_at : null;
+  const previousModifiedBy =
+    typeof previous?.modified_by === 'string' ? previous.modified_by : '';
+  const liveDiff =
+    oldText !== null
+      ? (() => {
+          const unified = computeUnifiedDiff(oldText, extracted.text);
+          const splitRows = computeSplitDiffRows(oldText, extracted.text);
+          return {
+            added_lines: unified.added_lines,
+            removed_lines: unified.removed_lines,
+            diff_lines: unified.diff_lines,
+            split_rows: splitRows,
+            old_text: oldText.slice(0, PREVIEW_CACHE_LIMIT),
+          };
+        })()
+      : undefined;
+  const content = extracted.text.slice(0, PREVIEW_CACHE_LIMIT);
+  const lineCount = content ? content.split('\n').length : 0;
+  return {
+    item_id: item.id,
+    name: item.name,
+    path: item.path,
+    ext: item.ext,
+    size: item.size,
+    modified_by: item.modified_by,
+    previewed_at: Math.floor(Date.now() / 1000),
+    content,
+    line_count: lineCount,
+    truncated: extracted.text.length > PREVIEW_CACHE_LIMIT || extracted.text.length >= TEXT_LIMIT,
+    ...(extracted.sheets ? { sheets: extracted.sheets } : {}),
+    has_previous_snapshot: oldText !== null,
+    previous_analyzed_at: previousAnalyzedAt,
+    previous_modified_by: previousModifiedBy,
+    ...(liveDiff ? { live_diff: liveDiff } : {}),
+    was_cloud_only: wasCloudOnly,
+    evicted_after_read: eviction.evicted,
+    evict_note: eviction.note,
+  };
+}
+
+export async function analyzeDocumentDiff({
+  stateDb,
+  item,
+  localFilePath,
+  settings,
+  evictFn = evictFileToCloud,
+}: {
+  stateDb: DatabaseSync;
+  item: DiffItem;
+  localFilePath: string | null;
+  settings: AppSettings;
+  evictFn?: typeof evictFileToCloud;
+}): Promise<DocDiffResult> {
+  const { buffer, wasCloudOnly, eviction } = await readAndEvictLocalFile({
+    item,
+    localFilePath,
+    settings,
+    evictFn,
+  });
+  const extracted = await extractDocumentContent(item.ext, buffer);
+  const newText = extracted.text;
+  const previous = stateDb
+    .prepare('SELECT text_content, updated_at, modified_by FROM doc_snapshots WHERE item_id=?')
+    .get(item.id);
+  const oldText = typeof previous?.text_content === 'string' ? previous.text_content : null;
+  const previousAnalyzedAt = typeof previous?.updated_at === 'number' ? previous.updated_at : null;
+  const previousModifiedBy =
+    typeof previous?.modified_by === 'string' ? previous.modified_by : '';
   const diff = computeUnifiedDiff(oldText, newText);
+  const splitRows = computeSplitDiffRows(oldText, newText);
   const summary = await generateStructuredSummary({
     name: item.name,
     path: item.path,
@@ -547,7 +932,13 @@ export async function analyzeDocumentDiff({
     size: item.size,
     modified_by: item.modified_by,
     analyzed_at: now,
+    previous_analyzed_at: previousAnalyzedAt,
+    previous_modified_by: previousModifiedBy,
     ...diff,
+    split_rows: splitRows,
+    old_text: oldText !== null ? oldText.slice(0, PREVIEW_CACHE_LIMIT) : undefined,
+    new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
+    ...(extracted.sheets ? { sheets: extracted.sheets } : {}),
     excerpt: newText.slice(0, 1200),
     summary,
     was_cloud_only: wasCloudOnly,

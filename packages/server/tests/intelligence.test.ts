@@ -9,7 +9,9 @@ import type { AppSettings, PerfMetrics } from '@watchtower/shared';
 import { computeTagPulse, computeTeamFocusMatrix } from '../src/services/analytics.js';
 import {
   analyzeDocumentDiff,
+  computeSplitDiffRows,
   computeUnifiedDiff,
+  extractDocumentContent,
   extractTextFromBuffer,
   generateStructuredSummary,
   getCachedDiffResult,
@@ -566,5 +568,51 @@ describe('digest and delivery', () => {
     expect((await send('feishu')).ok).toBe(false);
     expect(await send('teams')).toMatchObject({ ok: false, status: 403 });
     expect((await send('generic')).ok).toBe(false);
+  });
+
+  it('extracts named Excel sheets and aligns split diff rows with accurate line numbers', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'xl/workbook.xml',
+      '<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Q1预算" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    );
+    zip.file(
+      'xl/_rels/workbook.xml.rels',
+      '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    );
+    zip.file(
+      'xl/sharedStrings.xml',
+      '<?xml version="1.0"?><sst><si><t>项目</t></si><si><t>预算</t></si><si><t>Watchtower</t></si></sst>',
+    );
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>120000</v></c></row></sheetData></worksheet>',
+    );
+    const buf = await zip.generateAsync({ type: 'nodebuffer' });
+    const extracted = await extractDocumentContent('xlsx', buf);
+    expect(extracted.text).toContain('--- Sheet: Q1预算 ---');
+    expect(extracted.sheets?.[0]).toMatchObject({
+      name: 'Q1预算',
+      headers: ['项目', '预算'],
+      rows: [['Watchtower', '120000']],
+      total_rows: 2,
+    });
+
+    const rows = computeSplitDiffRows(
+      'line1\nbudget=120000\nline3\n',
+      'line1\nbudget=150000\nline3\nline4\n',
+    );
+    expect(rows.find((r) => r.type === 'modified')).toEqual({
+      type: 'modified',
+      old_line: 2,
+      new_line: 2,
+      old_text: 'budget=120000',
+      new_text: 'budget=150000',
+    });
+    expect(rows.find((r) => r.type === 'added')).toMatchObject({
+      old_line: null,
+      new_line: 4,
+      new_text: 'line4',
+    });
   });
 });

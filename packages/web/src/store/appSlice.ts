@@ -18,6 +18,8 @@ interface Toast {
   message?: string;
   alert?: UpdateEvent;
 }
+export type DiffModalTab = 'diff' | 'preview' | 'summary';
+export type OpenDiffPayload = number | null | { id: number; tab?: DiffModalTab };
 interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   activeView: View;
   sseConnected: boolean;
@@ -27,6 +29,7 @@ interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   toasts: Toast[];
   alerts: UpdateEvent[];
   activeDiffItemId: number | null;
+  activeDiffTab: DiffModalTab;
   watchDialogTarget: Target | null;
   ready: boolean;
 }
@@ -41,6 +44,7 @@ const initialState: AppState = {
   toasts: [],
   alerts: [],
   activeDiffItemId: null,
+  activeDiffTab: 'diff',
   watchDialogTarget: null,
   ready: false,
 };
@@ -74,8 +78,22 @@ const appSlice = createSlice({
     setUnread(s, a: PayloadAction<number>) {
       s.unreadWatched = a.payload;
     },
-    openDiff(s, a: PayloadAction<number | null>) {
+    openDiff(s, a: PayloadAction<OpenDiffPayload>) {
+      if (a.payload === null) {
+        s.activeDiffItemId = null;
+        return;
+      }
+      if (typeof a.payload === 'number') {
+        s.activeDiffItemId = a.payload;
+        s.activeDiffTab = 'diff';
+        return;
+      }
+      s.activeDiffItemId = a.payload.id;
+      s.activeDiffTab = a.payload.tab ?? 'diff';
+    },
+    openPreview(s, a: PayloadAction<number>) {
       s.activeDiffItemId = a.payload;
+      s.activeDiffTab = 'preview';
     },
     openWatch(s, a: PayloadAction<Target | null>) {
       s.watchDialogTarget = a.payload;
@@ -131,6 +149,7 @@ export const {
   setPerf,
   setUnread,
   openDiff,
+  openPreview,
   openWatch,
   toast,
   notify,

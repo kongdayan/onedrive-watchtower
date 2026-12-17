@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ChevronRight,
   Cloud,
+  Columns2,
+  Eye,
   HardDrive,
   Search,
   Star,
@@ -13,7 +15,7 @@ import {
 import type { TreeItem } from '@watchtower/shared';
 import type { Ordering } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, openWatch, setActiveView, toast } from '@/store/appSlice';
+import { openDiff, openPreview, openWatch, setActiveView, toast } from '@/store/appSlice';
 import {
   type Column,
   selectRow,
@@ -88,13 +90,24 @@ function Inspector({ item }: { item: TreeItem }) {
         </div>
       )}
       {canDiff(item, settings?.maxDiffFileSizeMb) && (
-        <Button
-          className="h-9 w-full px-2 text-xs"
-          variant="outline"
-          onClick={() => d(openDiff(item.id))}
-        >
-          按需查看正文 Diff{settings?.autoEvictAfterDiff ? '（阅后释放）' : ''}
-        </Button>
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            className="h-9 shrink-0 whitespace-nowrap px-2 text-xs"
+            variant="outline"
+            onClick={() => d(openPreview(item.id))}
+          >
+            <Eye className="size-3.5" />
+            页面预览
+          </Button>
+          <Button
+            className="h-9 shrink-0 whitespace-nowrap px-2 text-xs"
+            variant="outline"
+            onClick={() => d(openDiff(item.id))}
+          >
+            <Columns2 className="size-3.5" />
+            左右对比
+          </Button>
+        </div>
       )}
       <dl className="space-y-3 border-t pt-4 text-xs">
         {fields.map(([k, v]) => (

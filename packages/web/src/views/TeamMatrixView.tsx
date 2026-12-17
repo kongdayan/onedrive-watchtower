@@ -4,7 +4,7 @@ import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchTeamMatrix, setMatrixDays } from '@/store/pulseSlice';
 import { setActiveView } from '@/store/appSlice';
 import { defaultFilters, setFilters } from '@/store/updatesSlice';
-import { Action, Diff, Empty, Jump, Segments } from '@/components/Common';
+import { Action, Diff, Empty, Jump, Preview, Segments } from '@/components/Common';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogTitle, DialogDescription, DialogContent } from '@/components/ui/dialog';
@@ -142,6 +142,7 @@ export function TeamMatrixView() {
                 </div>
                 <div className="line">
                   <Jump id={f.item_id} />
+                  <Preview id={f.item_id} />
                   <Diff id={f.item_id} />
                 </div>
               </div>

@@ -7,6 +7,7 @@ import type {
   ChildrenResponse,
   DigestResponse,
   DocDiffResult,
+  DocPreviewResult,
   ItemDetailResponse,
   PerfMetrics,
   RootsResponse,
@@ -238,6 +239,19 @@ describe('Watchtower Fastify API integration', () => {
       '# Roadmap\n- Milestone 1: Core API ready\n- 风险: 上线日期推迟至下周三\n',
       'utf8',
     );
+
+    // Non-destructive preview sees latest content + live split diff without overwriting baseline
+    const previewRes = await server.app.inject({
+      method: 'POST',
+      url: `/api/preview/${roadmap.id}`,
+    });
+    expect(previewRes.statusCode).toBe(200);
+    const preview = previewRes.json() as DocPreviewResult;
+    expect(preview.content).toContain('上线日期推迟至下周三');
+    expect(preview.has_previous_snapshot).toBe(true);
+    expect(preview.live_diff?.added_lines).toBeGreaterThanOrEqual(1);
+    expect(preview.live_diff?.split_rows.some((r) => r.type === 'added')).toBe(true);
+
     const diff2Res = await server.app.inject({
       method: 'POST',
       url: `/api/diff/${roadmap.id}/analyze`,
@@ -246,6 +260,9 @@ describe('Watchtower Fastify API integration', () => {
     const diff2 = diff2Res.json() as DocDiffResult;
     expect(diff2.has_previous_snapshot).toBe(true);
     expect(diff2.added_lines).toBeGreaterThanOrEqual(1);
+    expect(diff2.split_rows?.some((r) => r.type === 'added')).toBe(true);
+    expect(diff2.old_text).toContain('Milestone 1');
+    expect(diff2.new_text).toContain('上线日期推迟至下周三');
     expect(diff2.summary.core_change.length).toBeGreaterThan(0);
 
     // Tag Digest generation

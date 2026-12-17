@@ -21,6 +21,7 @@ import {
   analyzeDocumentDiff,
   getCachedDiffResult,
   isDiffSupported,
+  previewDocument,
 } from '../services/diff-engine.js';
 import { generateTagDigest, sendDigestWebhook } from '../services/digest.js';
 import { loadSettings, saveSettings } from '../services/settings.js';
@@ -378,13 +379,75 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
             ? { supported: false, reason: '文件夹不支持正文内容对比' }
             : isDiffSupported(detail.item.ext, detail.item.size, settings.maxDiffFileSizeMb);
           const result = getCachedDiffResult(stateDb, itemId);
-          return { result, supported: support.supported, reason: support.reason };
+          const snap = stateDb
+            .prepare('SELECT updated_at, modified_by FROM doc_snapshots WHERE item_id=?')
+            .get(itemId);
+          return {
+            result,
+            supported: support.supported,
+            reason: support.reason,
+            item: {
+              id: detail.item.id,
+              name: detail.item.name,
+              path: detail.item.path ?? '/' + detail.item.name,
+              ext: detail.item.ext,
+              size: detail.item.size,
+              modified_by: detail.item.modified_by,
+              materialized: Boolean(detail.item.materialized),
+              mtime: detail.item.mtime,
+            },
+            has_snapshot: Boolean(snap),
+            snapshot_updated_at: typeof snap?.updated_at === 'number' ? snap.updated_at : null,
+          };
         },
         true,
       ),
     );
     if (!data) return reply.code(404).send({ message: '未找到指定文件' });
     return data;
+  });
+
+  app.post<{ Params: { itemId: string } }>('/api/preview/:itemId', async (req, reply) => {
+    const itemId = positiveInt(req.params.itemId);
+    if (!itemId) return reply.code(400).send({ message: '无效的文件 ID' });
+    const prepared = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => {
+          const detail = queryItemDetail(metaDb, stateDb, itemId);
+          if (!detail) return null;
+          const settings = loadSettings(stateDb);
+          const localFilePath = resolveLocalFilePath(settings, metaDb, itemId);
+          return { item: detail.item, settings, localFilePath };
+        },
+        true,
+      ),
+    );
+    if (!prepared) return reply.code(404).send({ message: '未找到指定文件' });
+    if (prepared.item.is_folder) {
+      return reply.code(400).send({ message: '文件夹不支持页面内容预览' });
+    }
+    const stateDb = openStateDb(stateDbPath, true);
+    try {
+      return await previewDocument({
+        stateDb,
+        item: {
+          id: prepared.item.id,
+          name: prepared.item.name,
+          path: prepared.item.path ?? '/' + prepared.item.name,
+          ext: prepared.item.ext,
+          size: prepared.item.size,
+          modified_by: prepared.item.modified_by,
+          content_hash: prepared.item.content_hash,
+        },
+        localFilePath: prepared.localFilePath,
+        settings: prepared.settings,
+      });
+    } catch (error) {
+      return reply.code(400).send({ message: errorMessage(error, '文件内容预览失败') });
+    } finally {
+      stateDb.close();
+    }
   });
 
   app.post<{ Params: { itemId: string } }>('/api/diff/:itemId/analyze', async (req, reply) => {

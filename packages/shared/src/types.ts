@@ -361,6 +361,22 @@ export interface DiffLine {
   text: string;
 }
 
+export interface SplitDiffRow {
+  type: 'context' | 'added' | 'removed' | 'modified' | 'hunk';
+  old_line: number | null;
+  new_line: number | null;
+  old_text: string;
+  new_text: string;
+}
+
+export interface PreviewSheet {
+  name: string;
+  headers: string[];
+  rows: string[][];
+  total_rows: number;
+  truncated: boolean;
+}
+
 export interface DocDiffResult {
   item_id: number;
   name: string;
@@ -369,12 +385,45 @@ export interface DocDiffResult {
   size: number;
   modified_by: string;
   analyzed_at: number;
+  previous_analyzed_at?: number | null;
+  previous_modified_by?: string;
   has_previous_snapshot: boolean;
   added_lines: number;
   removed_lines: number;
   diff_lines: DiffLine[];
+  split_rows?: SplitDiffRow[];
+  old_text?: string;
+  new_text?: string;
+  sheets?: PreviewSheet[];
   excerpt: string;
   summary: DiffStructuredSummary;
+  was_cloud_only: boolean;
+  evicted_after_read: boolean;
+  evict_note: string;
+}
+
+export interface DocPreviewResult {
+  item_id: number;
+  name: string;
+  path: string;
+  ext: string;
+  size: number;
+  modified_by: string;
+  previewed_at: number;
+  content: string;
+  line_count: number;
+  truncated: boolean;
+  sheets?: PreviewSheet[];
+  has_previous_snapshot: boolean;
+  previous_analyzed_at: number | null;
+  previous_modified_by: string;
+  live_diff?: {
+    added_lines: number;
+    removed_lines: number;
+    diff_lines: DiffLine[];
+    split_rows: SplitDiffRow[];
+    old_text: string;
+  };
   was_cloud_only: boolean;
   evicted_after_read: boolean;
   evict_note: string;

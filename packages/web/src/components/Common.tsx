@@ -1,8 +1,16 @@
 import { useState, type ReactNode } from 'react';
-import { FileText, Folder, GitCompareArrows, LocateFixed, Radio, LoaderCircle } from 'lucide-react';
+import {
+  Eye,
+  FileText,
+  Folder,
+  GitCompareArrows,
+  LocateFixed,
+  Radio,
+  LoaderCircle,
+} from 'lucide-react';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, toast } from '@/store/appSlice';
+import { openDiff, openPreview, toast } from '@/store/appSlice';
 import { jumpToItem } from '@/store/finderSlice';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -134,12 +142,30 @@ export function Jump({ id }: { id: number }) {
     </Button>
   );
 }
-export function Diff({ id, label = '查看改动 Diff' }: { id: number; label?: string }) {
+export function Preview({ id, label = '预览' }: { id: number; label?: string }) {
+  const d = useAppDispatch();
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      className="shrink-0 whitespace-nowrap"
+      onClick={(e) => {
+        e.stopPropagation();
+        d(openPreview(id));
+      }}
+    >
+      <Eye />
+      {label}
+    </Button>
+  );
+}
+export function Diff({ id, label = '左右对比' }: { id: number; label?: string }) {
   const d = useAppDispatch();
   return (
     <Button
       variant="outline"
       size="xs"
+      className="shrink-0 whitespace-nowrap"
       onClick={(e) => {
         e.stopPropagation();
         d(openDiff(id));

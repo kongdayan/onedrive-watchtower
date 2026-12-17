@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import type { UpdateEvent, WatchItem, WatcherStatus } from '@watchtower/shared';
-import app, { openDiff, openWatch, setActiveView, notify, dismiss } from '@/store/appSlice';
+import app, {
+  openDiff,
+  openPreview,
+  openWatch,
+  setActiveView,
+  notify,
+  dismiss,
+} from '@/store/appSlice';
 import pulse, { setWindowDays, setMatrixDays } from '@/store/pulseSlice';
 import updates, {
   setFilters,
@@ -17,6 +24,7 @@ import {
   canDiff,
   splitList,
 } from '@/lib/utils';
+import { buildClientSplitRows, diffInlineTokens } from '@/lib/textDiff';
 
 const watch: WatchItem = {
   id: 2,
@@ -186,4 +194,36 @@ it('replaces a snapshot row once while retaining distinct live edits of the same
   s = updates(s, prependLiveEvents([{ ...event, id: 4 }]));
   expect(s.items.map((e) => e.id)).toEqual([4, 3]);
   expect(s.total).toBe(3);
+});
+
+describe('split diff helpers and preview modal state', () => {
+  it('highlights inline token changes and builds aligned side-by-side rows', () => {
+    const inline = diffInlineTokens('Budget: 120000 USD', 'Budget: 150000 USD');
+    expect(inline.oldParts.some((p) => p.changed && p.text.includes('120000'))).toBe(true);
+    expect(inline.newParts.some((p) => p.changed && p.text.includes('150000'))).toBe(true);
+
+    const split = buildClientSplitRows('a\nold\nc', 'a\nnew\nc\nd', { collapseContext: false });
+    expect(split.added).toBe(2);
+    expect(split.removed).toBe(1);
+    expect(split.rows.find((r) => r.type === 'modified')).toMatchObject({
+      old_line: 2,
+      new_line: 2,
+      old_text: 'old',
+      new_text: 'new',
+    });
+    expect(split.rows.find((r) => r.type === 'added')).toMatchObject({
+      old_line: null,
+      new_line: 4,
+      new_text: 'd',
+    });
+  });
+
+  it('switches diff modal between preview and split-diff tabs', () => {
+    const p = app(undefined, openPreview(42));
+    expect(p.activeDiffItemId).toBe(42);
+    expect(p.activeDiffTab).toBe('preview');
+    const d = app(p, openDiff({ id: 99, tab: 'diff' }));
+    expect(d.activeDiffItemId).toBe(99);
+    expect(d.activeDiffTab).toBe('diff');
+  });
 });

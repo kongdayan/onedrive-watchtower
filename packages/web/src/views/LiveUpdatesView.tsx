@@ -10,7 +10,7 @@ import {
 } from '@/store/updatesSlice';
 import { markRead, toast } from '@/store/appSlice';
 import { jumpToItem } from '@/store/finderSlice';
-import { Action, Choice, Diff, Empty, FileIcon, Segments, TestPush } from '@/components/Common';
+import { Action, Choice, Diff, Empty, FileIcon, Preview, Segments, TestPush } from '@/components/Common';
 import {
   Table,
   TableHead,
@@ -150,8 +150,8 @@ export function LiveUpdatesView() {
         <Table className="table-fixed">
           <TableHeader className="sticky top-0 z-10 bg-muted">
             <TableRow>
-              {['同步时间', '操作行为', '文件与路径', '更新人', '大小', '正文'].map((h, i) => (
-                <TableHead key={h} className={['w-32', 'w-28', '', 'w-[15%]', 'w-24', 'w-32'][i]}>
+              {['同步时间', '操作行为', '文件与路径', '更新人', '大小', '预览 / 对比'].map((h, i) => (
+                <TableHead key={h} className={['w-32', 'w-28', '', 'w-[15%]', 'w-24', 'w-40'][i]}>
                   {h}
                 </TableHead>
               ))}
@@ -195,7 +195,10 @@ export function LiveUpdatesView() {
                   <TableCell>{formatBytes(e.size)}</TableCell>
                   <TableCell>
                     {!e.tombstoned && canDiff(e, limit) && (
-                      <Diff id={e.item_id} label="对比 Diff" />
+                      <div className="flex items-center gap-1 whitespace-nowrap">
+                        <Preview id={e.item_id} label="预览" />
+                        <Diff id={e.item_id} label="对比" />
+                      </div>
                     )}
                   </TableCell>
                 </TableRow>

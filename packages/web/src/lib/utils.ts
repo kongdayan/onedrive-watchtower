@@ -44,8 +44,8 @@ export function canDiff(
 ) {
   return (
     !file.is_folder &&
-    file.size < Math.min(max, 20) * 1024 ** 2 &&
-    /^\.?(md|txt|ya?ml|json|csv|tsx?|js|py|html|xml|docx|xlsx|pptx|pdf)$/i.test(file.ext)
+    file.size < max * 1024 ** 2 &&
+    /^\.?(md|txt|ya?ml|json|csv|tsx?|js|py|html|xml|docx|xls[xm]|pptx|pdf)$/i.test(file.ext)
   );
 }
 export function splitList(value: string) {
