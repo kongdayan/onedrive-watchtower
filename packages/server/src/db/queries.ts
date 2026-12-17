@@ -350,11 +350,11 @@ export function queryUpdateFilterOptions(state: Db, meta: Db): UpdateFilterOptio
     const primary = getPrimaryAction(last_action ? last_action.split('+') : []);
     if (!actions.has(primary)) actions.set(primary, 0);
   }
-  for (const { name, n } of rows<{ name: string; n: number }>(
+  for (const { primary_action, n } of rows<{ primary_action: string; n: number }>(
     state,
-    `SELECT (${LIVE_PRIMARY_ACTION_SQL}) name, count(*) n FROM update_events GROUP BY name`,
+    `SELECT (${LIVE_PRIMARY_ACTION_SQL}) AS primary_action, count(*) n FROM update_events GROUP BY primary_action`,
   ))
-    actions.set(name, n);
+    actions.set(primary_action, n);
   const rank = (name: string) => {
     const idx = PRIMARY_ACTION_ORDER.indexOf(name as PrimaryAction);
     return idx >= 0 ? idx : PRIMARY_ACTION_ORDER.length;
