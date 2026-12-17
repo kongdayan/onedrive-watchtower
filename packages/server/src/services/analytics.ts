@@ -230,7 +230,9 @@ function collect(
         item_id: id,
         name: String(row.name),
         path: String(row.path),
-        actions: String(row.last_action).split('+'),
+        actions: String(row.last_action ?? '').trim()
+          ? String(row.last_action).split('+').filter(Boolean)
+          : ['云端同步'],
         modified_by: String(row.modified_by ?? '').trim(),
         synced_at: ts,
         size: Number(row.size),

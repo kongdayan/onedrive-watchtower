@@ -2,9 +2,18 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { mkdirSync, realpathSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export function resolveDataDir(dir = process.env.WATCHTOWER_DATA_DIR || 'data') {
-  return path.resolve(dir);
+const DEFAULT_DATA_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../..',
+  'data',
+);
+
+export function resolveDataDir(dir?: string) {
+  if (dir) return path.resolve(dir);
+  if (process.env.WATCHTOWER_DATA_DIR) return path.resolve(process.env.WATCHTOWER_DATA_DIR);
+  return DEFAULT_DATA_DIR;
 }
 export const DATA_DIR = resolveDataDir();
 function open(file: string, readOnly: boolean) {

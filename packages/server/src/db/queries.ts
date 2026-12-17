@@ -471,7 +471,7 @@ export function queryInfiniteUpdates(
         modified_by: i.modified_by,
         created_by: i.created_by,
         content_hash: i.content_hash,
-        actions: i.last_action.split('+'),
+        actions: i.last_action?.trim() ? i.last_action.split('+').filter(Boolean) : ['云端同步'],
         matched_watches,
         is_watched: matched_watches.length > 0,
         is_read: true,

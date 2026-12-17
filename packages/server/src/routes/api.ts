@@ -1,0 +1,497 @@
+import type { FastifyInstance } from 'fastify';
+import type { AppSettings, DigestRequest, WatchItem } from '@watchtower/shared';
+import { discoverLocalDriveSources } from '../adapters/discovery.js';
+import { now, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
+import {
+  deleteWatchItem,
+  getScopesAndMeta,
+  listWatchlist,
+  markUpdatesRead,
+  queryChildren,
+  queryInfiniteUpdates,
+  queryItemDetail,
+  queryLargeItems,
+  queryRecentItems,
+  queryUpdateFilterOptions,
+  searchItems,
+  upsertWatchItem,
+} from '../db/queries.js';
+import { computeTagPulse, computeTeamFocusMatrix } from '../services/analytics.js';
+import {
+  analyzeDocumentDiff,
+  getCachedDiffResult,
+  isDiffSupported,
+} from '../services/diff-engine.js';
+import { generateTagDigest, sendDigestWebhook } from '../services/digest.js';
+import { loadSettings, saveSettings } from '../services/settings.js';
+import { rebuildSnapshotFromSettings } from '../services/snapshot.js';
+import type { SseHub } from '../services/sse-hub.js';
+import { ingestPushEvents, type PushEvent } from '../services/tree-sync.js';
+import { resolveLocalFilePath, type LiveWatcherService } from '../services/watcher.js';
+
+export interface ApiContext {
+  stateDbPath: string;
+  metaDbPath: string;
+  hub: SseHub;
+  watcher?: LiveWatcherService;
+}
+
+function intParam(raw: unknown, fallback: number, min: number, max: number): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+function positiveInt(raw: unknown): number | null {
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
+function boolParam(raw: unknown): boolean {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw !== 0;
+  if (typeof raw === 'string') return ['1', 'true', 'yes'].includes(raw.toLowerCase());
+  return false;
+}
+
+function stringParam(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
+  const { stateDbPath, metaDbPath, hub } = ctx;
+  let rebuilding = false;
+
+  app.get('/api/health', () => ({
+    ok: true,
+    uptime_sec: Math.floor(process.uptime()),
+    watcher: hub.getWatcherStatus(),
+  }));
+
+  app.get('/api/roots', () => {
+    const data = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(stateDbPath, (stateDb) => getScopesAndMeta(metaDb, stateDb), true),
+    );
+    const totalNodes = Number(data.meta.total_nodes);
+    if (Number.isFinite(totalNodes) && totalNodes >= 0) hub.setIndexedNodes(totalNodes);
+    return {
+      ...data,
+      watcher: hub.getWatcherStatus(),
+      perf: hub.getPerfMetrics(Number.isFinite(totalNodes) ? totalNodes : undefined),
+    };
+  });
+
+  app.get<{
+    Querystring: {
+      parent_id?: string;
+      sort?: string;
+      order?: string;
+      filter?: string;
+      offset?: string;
+      limit?: string;
+    };
+  }>('/api/children', (req) => {
+    const parentId = intParam(req.query.parent_id, 0, 0, Number.MAX_SAFE_INTEGER);
+    const offset = intParam(req.query.offset, 0, 0, 1_000_000);
+    const limit = intParam(req.query.limit, 300, 1, 1000);
+    return withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) =>
+          queryChildren(metaDb, stateDb, {
+            parentId,
+            sort: stringParam(req.query.sort) || undefined,
+            order: stringParam(req.query.order) || undefined,
+            filter: stringParam(req.query.filter) || undefined,
+            offset,
+            limit,
+          }),
+        true,
+      ),
+    );
+  });
+
+  app.get<{ Querystring: { id?: string } }>('/api/item', (req, reply) => {
+    const id = positiveInt(req.query.id);
+    if (!id) return reply.code(400).send({ message: '无效的节点 ID' });
+    const detail = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(stateDbPath, (stateDb) => queryItemDetail(metaDb, stateDb, id), true),
+    );
+    if (!detail) return reply.code(404).send({ message: '未找到指定节点' });
+    return detail;
+  });
+
+  app.get<{ Querystring: { q?: string; limit?: string } }>('/api/search', (req) => {
+    const q = stringParam(req.query.q);
+    if (!q) return { items: [], truncated: false, elapsed_ms: 0 };
+    const limit = intParam(req.query.limit, 120, 1, 500);
+    return withMetaDb(metaDbPath, (metaDb) => searchItems(metaDb, q, limit));
+  });
+
+  app.get<{ Querystring: { hours?: string; limit?: string } }>('/api/recent', (req) => {
+    const hours = intParam(req.query.hours, 72, 1, 8760);
+    const limit = intParam(req.query.limit, 120, 1, 500);
+    return { items: withMetaDb(metaDbPath, (metaDb) => queryRecentItems(metaDb, hours, limit)) };
+  });
+
+  app.get<{ Querystring: { min_mb?: string; limit?: string } }>('/api/large', (req) => {
+    const minMb = intParam(req.query.min_mb, 50, 0, 100_000);
+    const limit = intParam(req.query.limit, 120, 1, 500);
+    return { items: withMetaDb(metaDbPath, (metaDb) => queryLargeItems(metaDb, minMb, limit)) };
+  });
+
+  app.get('/api/watchlist', () => {
+    const items = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(stateDbPath, (stateDb) => listWatchlist(stateDb, metaDb), true),
+    );
+    return { items, total: items.length };
+  });
+
+  app.post<{
+    Body: {
+      item_id?: number;
+      tags?: unknown;
+      description?: string;
+      include_subfolders?: boolean;
+      silent_days?: number;
+    };
+  }>('/api/watchlist', (req, reply) => {
+    const itemId = positiveInt(req.body?.item_id);
+    if (!itemId) return reply.code(400).send({ message: '缺少有效的 item_id' });
+    const silentDays =
+      req.body?.silent_days !== undefined ? intParam(req.body.silent_days, 7, 1, 365) : undefined;
+    try {
+      const result = withMetaDb(metaDbPath, (metaDb) =>
+        withStateDb(stateDbPath, (stateDb) => {
+          const watch: WatchItem = upsertWatchItem(stateDb, metaDb, {
+            item_id: itemId,
+            tags: req.body?.tags,
+            description: req.body?.description,
+            include_subfolders: req.body?.include_subfolders,
+            silent_days: silentDays,
+          });
+          const count = listWatchlist(stateDb).length;
+          return { watch, count };
+        }),
+      );
+      hub.broadcast('watchlist_changed', {
+        item_id: itemId,
+        watch_count: result.count,
+        changed_at: now(),
+      });
+      return { ok: true, watch: result.watch };
+    } catch (error) {
+      return reply.code(404).send({ message: errorMessage(error, '保存关注项失败') });
+    }
+  });
+
+  app.delete<{ Querystring: { id?: string; item_id?: string } }>('/api/watchlist', (req, reply) => {
+    const id = positiveInt(req.query.id);
+    const itemId = positiveInt(req.query.item_id);
+    if (!id && !itemId) return reply.code(400).send({ message: '缺少 id 或 item_id 参数' });
+    const result = withStateDb(stateDbPath, (stateDb) => {
+      const deleted = deleteWatchItem(stateDb, {
+        id: id ?? undefined,
+        item_id: itemId ?? undefined,
+      });
+      const count = listWatchlist(stateDb).length;
+      return { deleted, count };
+    });
+    hub.broadcast('watchlist_changed', {
+      item_id: itemId ?? undefined,
+      watch_count: result.count,
+      changed_at: now(),
+    });
+    return { ok: true, deleted: result.deleted };
+  });
+
+  app.get<{
+    Querystring: {
+      offset?: string;
+      limit?: string;
+      watched_only?: string;
+      modified_by?: string;
+      action?: string;
+      tag?: string;
+    };
+  }>('/api/updates', (req) => {
+    const offset = intParam(req.query.offset, 0, 0, 10_000_000);
+    const limit = intParam(req.query.limit, 100, 1, 500);
+    const watchedOnly = boolParam(req.query.watched_only);
+    const modifiedBy = stringParam(req.query.modified_by) || undefined;
+    const action = stringParam(req.query.action) || undefined;
+    const tag = stringParam(req.query.tag) || undefined;
+    return withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) =>
+          queryInfiniteUpdates(stateDb, metaDb, {
+            offset,
+            limit,
+            watchedOnly,
+            modifiedBy,
+            action,
+            tag,
+            watcher: hub.getWatcherStatus(),
+          }),
+        true,
+      ),
+    );
+  });
+
+  app.get('/api/updates/filters', () =>
+    withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(stateDbPath, (stateDb) => queryUpdateFilterOptions(stateDb, metaDb), true),
+    ),
+  );
+
+  app.post<{
+    Body: {
+      source?: string;
+      sourceId?: string;
+      anchor?: number;
+      pid?: number;
+      events?: PushEvent[];
+    };
+  }>('/api/updates/push', (req, reply) => {
+    const events = req.body?.events;
+    if (!Array.isArray(events)) {
+      return reply.code(400).send({ message: 'events 必须是数组' });
+    }
+    const result = ingestPushEvents(stateDbPath, metaDbPath, hub, {
+      source: stringParam(req.body?.source) || 'push',
+      sourceId: stringParam(req.body?.sourceId) || undefined,
+      anchor: typeof req.body?.anchor === 'number' ? req.body.anchor : undefined,
+      pid: typeof req.body?.pid === 'number' ? req.body.pid : undefined,
+      events,
+    });
+    return {
+      ...result,
+      watched_matches: result.watched,
+    };
+  });
+
+  app.post<{ Body: { ids?: number[]; all?: boolean } }>('/api/updates/read', (req) => {
+    const ids = Array.isArray(req.body?.ids)
+      ? req.body.ids.filter((n): n is number => Number.isSafeInteger(n))
+      : undefined;
+    const all = Boolean(req.body?.all);
+    const unread_watched = withStateDb(stateDbPath, (stateDb) =>
+      markUpdatesRead(stateDb, { ids, all }),
+    );
+    hub.broadcast('unread_changed', { unread_watched });
+    return { ok: true, unread_watched };
+  });
+
+  app.get('/api/watcher/status', () => hub.getWatcherStatus());
+
+  app.get('/api/perf', () => hub.getPerfMetrics());
+
+  app.get('/api/events', (req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    const origin = req.headers.origin;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
+    });
+    const remove = hub.addClient(res);
+    const keepalive = setInterval(() => {
+      if (res.destroyed || res.writableEnded) {
+        clearInterval(keepalive);
+        remove();
+        return;
+      }
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepalive);
+        remove();
+      }
+    }, 25_000);
+    keepalive.unref();
+    res.once('close', () => {
+      clearInterval(keepalive);
+      remove();
+    });
+  });
+
+  app.get<{ Querystring: { window_days?: string; tags?: string } }>(
+    '/api/analytics/tag-pulse',
+    (req) => {
+      const windowDays = intParam(req.query.window_days, 7, 1, 365);
+      const rawTags = stringParam(req.query.tags);
+      const tags = rawTags
+        ? rawTags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : undefined;
+      return withMetaDb(metaDbPath, (metaDb) =>
+        withStateDb(
+          stateDbPath,
+          (stateDb) => {
+            const settings = loadSettings(stateDb);
+            return computeTagPulse(stateDb, metaDb, {
+              windowDays,
+              tags,
+              settings,
+              perf: hub.getPerfMetrics(),
+            });
+          },
+          true,
+        ),
+      );
+    },
+  );
+
+  app.get<{ Querystring: { window_days?: string } }>('/api/analytics/team-matrix', (req) => {
+    const windowDays = intParam(req.query.window_days, 7, 1, 365);
+    return withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => computeTeamFocusMatrix(stateDb, metaDb, { windowDays }),
+        true,
+      ),
+    );
+  });
+
+  app.get<{ Params: { itemId: string } }>('/api/diff/:itemId', (req, reply) => {
+    const itemId = positiveInt(req.params.itemId);
+    if (!itemId) return reply.code(400).send({ message: '无效的文件 ID' });
+    const data = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => {
+          const detail = queryItemDetail(metaDb, stateDb, itemId);
+          if (!detail) return null;
+          const settings = loadSettings(stateDb);
+          const support = detail.item.is_folder
+            ? { supported: false, reason: '文件夹不支持正文内容对比' }
+            : isDiffSupported(detail.item.ext, detail.item.size, settings.maxDiffFileSizeMb);
+          const result = getCachedDiffResult(stateDb, itemId);
+          return { result, supported: support.supported, reason: support.reason };
+        },
+        true,
+      ),
+    );
+    if (!data) return reply.code(404).send({ message: '未找到指定文件' });
+    return data;
+  });
+
+  app.post<{ Params: { itemId: string } }>('/api/diff/:itemId/analyze', async (req, reply) => {
+    const itemId = positiveInt(req.params.itemId);
+    if (!itemId) return reply.code(400).send({ message: '无效的文件 ID' });
+    const prepared = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => {
+          const detail = queryItemDetail(metaDb, stateDb, itemId);
+          if (!detail) return null;
+          const settings = loadSettings(stateDb);
+          const localFilePath = resolveLocalFilePath(settings, metaDb, itemId);
+          return { item: detail.item, settings, localFilePath };
+        },
+        true,
+      ),
+    );
+    if (!prepared) return reply.code(404).send({ message: '未找到指定文件' });
+    if (prepared.item.is_folder) {
+      return reply.code(400).send({ message: '文件夹不支持正文内容对比' });
+    }
+    const stateDb = openStateDb(stateDbPath, false);
+    try {
+      const result = await analyzeDocumentDiff({
+        stateDb,
+        item: {
+          id: prepared.item.id,
+          name: prepared.item.name,
+          path: prepared.item.path ?? '/' + prepared.item.name,
+          ext: prepared.item.ext,
+          size: prepared.item.size,
+          modified_by: prepared.item.modified_by,
+          content_hash: prepared.item.content_hash,
+        },
+        localFilePath: prepared.localFilePath,
+        settings: prepared.settings,
+      });
+      return result;
+    } catch (error) {
+      return reply.code(400).send({ message: errorMessage(error, '正文内容分析失败') });
+    } finally {
+      stateDb.close();
+    }
+  });
+
+  app.post<{ Body: DigestRequest }>('/api/digest/generate', (req) => {
+    const body = req.body ?? {};
+    const request: DigestRequest = {
+      window_days: intParam(body.window_days, 7, 1, 365),
+      tags: Array.isArray(body.tags)
+        ? body.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        : undefined,
+      include_silent: body.include_silent !== false,
+      include_diffs: body.include_diffs !== false,
+    };
+    return withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => generateTagDigest(stateDb, metaDb, request, loadSettings(stateDb)),
+        true,
+      ),
+    );
+  });
+
+  app.post<{ Body: { title?: string; markdown?: string } }>(
+    '/api/digest/send-webhook',
+    async (req, reply) => {
+      const title = stringParam(req.body?.title) || 'Watchtower 业务脉搏简报';
+      const markdown = typeof req.body?.markdown === 'string' ? req.body.markdown : '';
+      if (!markdown.trim()) return reply.code(400).send({ message: '简报正文不能为空' });
+      const settings = withStateDb(stateDbPath, loadSettings, true);
+      return sendDigestWebhook(settings.webhook, title, markdown);
+    },
+  );
+
+  app.get('/api/settings', () => withStateDb(stateDbPath, loadSettings, true));
+
+  app.put<{ Body: Partial<AppSettings> }>('/api/settings', async (req) => {
+    const patch = req.body ?? {};
+    const updated = withStateDb(stateDbPath, (stateDb) => saveSettings(stateDb, patch));
+    if (ctx.watcher && patch.driveSources !== undefined) {
+      await ctx.watcher.restart(updated);
+    }
+    return updated;
+  });
+
+  app.get('/api/settings/discover', () => ({
+    sources: discoverLocalDriveSources(),
+  }));
+
+  app.post('/api/snapshot/rebuild', async (_req, reply) => {
+    if (rebuilding) {
+      return reply.code(409).send({ message: '目录快照正在重建中，请稍候' });
+    }
+    rebuilding = true;
+    try {
+      const result = await rebuildSnapshotFromSettings(stateDbPath, metaDbPath, hub);
+      if (ctx.watcher) {
+        const settings = withStateDb(stateDbPath, loadSettings, true);
+        await ctx.watcher.restart(settings);
+      }
+      return result;
+    } catch (error) {
+      return reply.code(400).send({ message: errorMessage(error, '重建目录快照失败') });
+    } finally {
+      rebuilding = false;
+    }
+  });
+}
