@@ -642,4 +642,8 @@ it('suppresses hydration/eviction metadata noise (0x104/0x004) while silently sy
   });
   expect(res3.inserted).toBe(1);
   expect(res3.watched).toBe(1);
+
+  // Full snapshot rebuild must preserve last substantive action (内容变更) despite trailing 0x004/0x104 rows
+  await adapter.buildSnapshot(source, meta);
+  expect(read((m, s) => queryItemDetail(m, s, 11)?.item.last_action)).toBe('内容变更');
 });

@@ -112,8 +112,11 @@ export class MacosOneDriveDbfsAdapter extends SnapshotAdapter {
       for (const c of rows<Change>(
         db,
         'SELECT itemid,change_type FROM dbfs_changerecord ORDER BY anchor',
-      ))
-        changes.set(c.itemid, c.change_type);
+      )) {
+        if ((c.change_type & SUBSTANTIVE_CHANGE_MASK) !== 0 || !changes.has(c.itemid)) {
+          changes.set(c.itemid, c.change_type);
+        }
+      }
       const items: TreeItem[] = [];
       for (const r of db
         .prepare(mftQuery(db) + ' WHERE itemid>1 AND itemid<9007199254740992')
