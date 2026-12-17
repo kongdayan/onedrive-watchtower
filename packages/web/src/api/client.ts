@@ -1,0 +1,113 @@
+import type {
+  AppSettings,
+  ChildrenResponse,
+  DigestRequest,
+  DigestResponse,
+  DiscoveredDriveSource,
+  DocDiffResult,
+  ItemDetailResponse,
+  PerfMetrics,
+  RootsResponse,
+  ScopeSummary,
+  SearchResponse,
+  TagPulseResponse,
+  TeamMatrixResponse,
+  TreeItem,
+  UpdateEvent,
+  UpdateFilterOptionsResponse,
+  UpdatesPageResponse,
+  WatcherStatus,
+  WatchItem,
+} from '@watchtower/shared';
+
+export type WatchInput = Pick<
+  WatchItem,
+  'item_id' | 'tags' | 'description' | 'include_subfolders' | 'silent_days'
+>;
+export interface Ordering {
+  sort: 'name' | 'mtime' | 'size';
+  order: 'asc' | 'desc';
+  filter: 'all' | 'cloud' | 'local';
+}
+export interface Filters {
+  watchedOnly: boolean;
+  modifiedBy: string;
+  action: string;
+  tag: string;
+}
+async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch('/api/' + path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data == null)
+    throw new Error(data?.message || data?.error || '请求失败 (' + response.status + ')');
+  return data;
+}
+function query(path: string, params: Record<string, string | number>) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) q.set(k, String(v));
+  return path + '?' + q;
+}
+export const api = {
+  roots: () => request<RootsResponse>('roots'),
+  children: (parent_id: number, { sort, order, filter }: Ordering, offset = 0) =>
+    request<ChildrenResponse>(
+      query('children', { parent_id, sort, order, filter, offset, limit: 300 }),
+    ),
+  item: (id: number) => request<ItemDetailResponse>('item?id=' + id),
+  search: (q: string) => request<SearchResponse>(query('search', { q, limit: 120 })),
+  recent: () => request<{ items: TreeItem[] }>('recent?hours=72&limit=120'),
+  large: () => request<{ items: TreeItem[] }>('large?min_mb=50&limit=120'),
+  watches: () => request<{ items: WatchItem[]; total: number }>('watchlist'),
+  save: (body: WatchInput) => request<{ ok: true; watch: WatchItem }>('watchlist', 'POST', body),
+  remove: (id: number) => request<{ ok: true }>('watchlist?item_id=' + id, 'DELETE'),
+  updates: ({ watchedOnly, modifiedBy, action, tag }: Filters, offset = 0) =>
+    request<UpdatesPageResponse>(
+      query('updates', {
+        offset,
+        limit: 100,
+        watched_only: +watchedOnly,
+        modified_by: modifiedBy,
+        action,
+        tag,
+      }),
+    ),
+  filters: () => request<UpdateFilterOptionsResponse>('updates/filters'),
+  push: (events: (Partial<UpdateEvent> & Pick<UpdateEvent, 'item_id' | 'name' | 'actions'>)[]) =>
+    request<{ ok: boolean; inserted: number; watched_matches: number }>('updates/push', 'POST', {
+      source: 'simulate',
+      events,
+    }),
+  read: (ids?: number[]) =>
+    request<{ ok: true; unread_watched: number }>(
+      'updates/read',
+      'POST',
+      ids ? { ids } : { all: true },
+    ),
+  status: () => request<WatcherStatus>('watcher/status'),
+  perf: () => request<PerfMetrics>('perf'),
+  events: () => new EventSource('/api/events'),
+  pulse: (days: number) => request<TagPulseResponse>('analytics/tag-pulse?window_days=' + days),
+  matrix: (days: number) =>
+    request<TeamMatrixResponse>('analytics/team-matrix?window_days=' + days),
+  diff: (id: number) =>
+    request<{ result: DocDiffResult | null; supported: boolean; reason?: string }>('diff/' + id),
+  analyze: (id: number) => request<DocDiffResult>('diff/' + id + '/analyze', 'POST'),
+  digest: (body: DigestRequest) => request<DigestResponse>('digest/generate', 'POST', body),
+  send: ({ title, markdown }: DigestResponse) =>
+    request<{ ok: boolean; status?: number; message: string }>('digest/send-webhook', 'POST', {
+      title,
+      markdown,
+    }),
+  settings: () => request<AppSettings>('settings'),
+  updateSettings: (body: Partial<AppSettings>) => request<AppSettings>('settings', 'PUT', body),
+  discover: () => request<{ sources: DiscoveredDriveSource[] }>('settings/discover'),
+  rebuild: () =>
+    request<{ ok: boolean; duration_ms: number; total_nodes: number; scopes: ScopeSummary[] }>(
+      'snapshot/rebuild',
+      'POST',
+    ),
+};

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 @theme inline {
   --color-background: var(--background);
@@ -24,8 +24,9 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Inter', system-ui, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 }
 
 :root {
@@ -42,7 +43,7 @@
   --muted: oklch(0.958 0.003 260);
   --muted-foreground: oklch(0.49 0.01 260);
   --accent: oklch(0.952 0.006 260);
-  --accent-foreground: oklch(0.20 0.008 260);
+  --accent-foreground: oklch(0.2 0.008 260);
   --destructive: oklch(0.577 0.215 27.3);
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.905 0.005 260);
@@ -75,10 +76,6 @@
   }
 }
 
-* {
-  border-color: var(--border);
-}
-
 html,
 body,
 #root {
@@ -87,9 +84,60 @@ body,
   margin: 0;
   padding: 0;
   font-family: var(--font-sans);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  button {
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  td,
+  th {
+    white-space: nowrap;
+  }
+  svg {
+    flex-shrink: 0;
+  }
+  input {
+    min-width: 0;
+  }
+  * {
+    scrollbar-width: thin;
+    border-color: var(--border);
+  }
+  h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+  h3 {
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+}
+@layer components {
+  .page {
+    @apply mx-auto w-full max-w-[1860px] space-y-6 p-5 xl:p-7;
+  }
+  .line {
+    @apply flex min-w-0 flex-wrap items-center gap-2;
+  }
+  .sub {
+    @apply text-xs text-muted-foreground;
+  }
+  .heading {
+    @apply flex flex-wrap items-center justify-between gap-3;
+  }
 }

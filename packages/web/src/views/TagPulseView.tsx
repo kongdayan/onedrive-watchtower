@@ -1,0 +1,300 @@
+import { useEffect } from 'react';
+import {
+  ArrowRight,
+  RefreshCw,
+  Flame,
+  TriangleAlert,
+  Users,
+  Tags as TagIcon,
+  Activity,
+  CalendarDays,
+  FolderPlus,
+  Hash,
+  Folder,
+} from 'lucide-react';
+import type { TagPulseCard as Pulse } from '@watchtower/shared';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { fetchTagPulse, setWindowDays } from '@/store/pulseSlice';
+import { defaultFilters, setFilters } from '@/store/updatesSlice';
+import { setActiveView, openDiff, openWatch } from '@/store/appSlice';
+import { Action, Diff, Empty, Jump, Segments, Tags } from '@/components/Common';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { cn, formatCount, formatTimeShort } from '@/lib/utils';
+
+function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
+  const d = useAppDispatch();
+  const total = Math.max(1, t.window_changes);
+  return (
+    <Card className="flex min-w-0 flex-col">
+      <div className="space-y-3 p-4">
+        <div className="flex items-center gap-2">
+          <Hash className="size-4 text-blue-500" />
+          <h3 className="flex-1 truncate" title={t.tag}>
+            {t.tag}
+          </h3>
+          {t.is_silent && <Badge variant="warning">静默 {t.days_since_last_change} 天</Badge>}
+          <Badge variant="outline">今日 {formatCount(t.today_changes)}</Badge>
+        </div>
+        <div className="sub flex items-center gap-1.5">
+          <Folder size={13} />
+          <span className="truncate" title={t.watched_names.join('、')}>
+            {t.watched_names.join('、')}
+          </span>
+        </div>
+        <div className="heading">
+          <span className="sub">
+            近 {days} 天{' '}
+            <strong className="ml-1 text-xl text-foreground">
+              {formatCount(t.window_changes)}
+            </strong>
+          </span>
+          <div className="line text-xs">
+            <span className="size-2 rounded-sm bg-emerald-500" />
+            新建 {t.window_creates}
+            <span className="size-2 rounded-sm bg-blue-500" />
+            编辑 {t.window_edits}
+          </div>
+        </div>
+        <div className="flex h-1.5 overflow-hidden rounded-full bg-muted">
+          <div
+            className="bg-emerald-500"
+            style={{ width: (100 * t.window_creates) / total + '%' }}
+          />
+          <div className="bg-blue-500" style={{ width: (100 * t.window_edits) / total + '%' }} />
+        </div>
+        <div className="line">
+          <Users size={14} className="text-muted-foreground" />
+          <Tags tags={t.active_members.slice(0, 4)} />
+          {t.active_members.length > 4 && (
+            <span className="sub" title={t.active_members.slice(4).join('、')}>
+              +{t.active_members.length - 4}
+            </span>
+          )}
+          {!t.active_members.length && <span className="sub">暂无活跃成员</span>}
+        </div>
+      </div>
+      <div className="mx-4 flex-1 border-t py-2">
+        {t.recent_files.slice(0, 4).map((f, i) => (
+          <button
+            onClick={() => d(openDiff(f.item_id))}
+            key={i}
+            title={f.path + ' · ' + formatTimeShort(f.synced_at)}
+            className="flex w-full items-center gap-2 rounded-md py-1.5 text-left hover:bg-muted"
+          >
+            <Action actions={f.actions} />
+            <span className="flex-1 truncate">{f.name}</span>
+            <span className="sub max-w-24 truncate">{f.modified_by}</span>
+          </button>
+        ))}
+        {!t.recent_files.length && <p className="sub py-2">此时间段内没有文件变动</p>}
+      </div>
+      <Button
+        className="justify-between rounded-t-none border-t px-4 text-muted-foreground"
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          d(setFilters({ ...defaultFilters, tag: t.tag }));
+          d(setActiveView('updates'));
+        }}
+      >
+        查看该 Tag 全部更新
+        <ArrowRight />
+      </Button>
+    </Card>
+  );
+}
+export function TagPulseView() {
+  const d = useAppDispatch();
+  const { windowDays: days, pulseData: data, loading } = useAppSelector((s) => s.pulse);
+  const watches = useAppSelector((s) => s.watchlist.items);
+  const hours = useAppSelector((s) => s.settings.settings?.hotspotWindowHours ?? 48);
+  const perf = useAppSelector((s) => s.app.perf) ?? data?.perf;
+  useEffect(() => {
+    void d(fetchTagPulse());
+  }, [d, days]);
+  const s = data?.summary;
+  const kpis = [
+    ['关注 Tag', s?.total_tags, TagIcon],
+    ['今日变动', s?.today_changes, Activity],
+    ['近 ' + days + ' 天变动', s?.window_changes, CalendarDays],
+    [hours + 'h 热点文件', s?.hotspot_count, Flame],
+    ['静默告警', s?.silent_alert_count, TriangleAlert],
+    ['活跃成员', s?.active_member_count, Users],
+  ] as const;
+  return (
+    <div className="page">
+      <div className="heading">
+        <div>
+          <h2>Tag 业务脉搏</h2>
+          {data && (
+            <p className="sub mt-1">
+              关注 {s?.total_watched_items} 个项目 · 更新于 {formatTimeShort(data.generated_at)}
+            </p>
+          )}
+        </div>
+        <div className="line">
+          <Segments
+            value={String(days)}
+            options={[
+              ['7', '7 天'],
+              ['30', '30 天'],
+            ]}
+            onChange={(v) => d(setWindowDays(v === '7' ? 7 : 30))}
+          />
+          <Button variant="outline" size="sm" onClick={() => d(fetchTagPulse())} disabled={loading}>
+            <RefreshCw className={loading ? 'animate-spin' : ''} />
+            刷新
+          </Button>
+        </div>
+      </div>
+      {!data ? (
+        <Empty busy={loading}>无法获取业务脉搏，请刷新重试</Empty>
+      ) : (
+        <>
+          <Card className="grid grid-cols-6 divide-x py-4">
+            {kpis.map(([title, n, Icon], i) => (
+              <div className="px-3 xl:px-5" key={title}>
+                <div className="sub flex items-center gap-1.5 whitespace-nowrap">
+                  <Icon
+                    size={14}
+                    className={i === 3 ? 'text-orange-500' : i === 4 ? 'text-amber-500' : ''}
+                  />
+                  {title}
+                </div>
+                <strong
+                  className={cn(
+                    'mt-2 block truncate text-2xl font-semibold tracking-tight xl:text-3xl',
+                    i === 4 && n && 'text-amber-600',
+                  )}
+                  title={formatCount(n)}
+                >
+                  {formatCount(n)}
+                </strong>
+              </div>
+            ))}
+          </Card>
+          {!s?.total_watched_items ? (
+            <Card className="flex flex-col items-center gap-4 px-6 py-16">
+              <FolderPlus className="size-10 text-blue-500" />
+              <h2>关注第一个项目文件夹</h2>
+              <p className="text-muted-foreground">
+                在云盘目录树中选中核心目录，点击星标添加业务 Tag，即可跟踪变动和静默风险。
+              </p>
+              <Button onClick={() => d(setActiveView('finder'))}>
+                前往云盘目录树
+                <ArrowRight />
+              </Button>
+            </Card>
+          ) : (
+            <>
+              {!!data.silent_alerts.length && (
+                <section className="space-y-2">
+                  <h3 className="line">
+                    <TriangleAlert className="size-4 text-amber-500" />
+                    静默告警
+                  </h3>
+                  {data.silent_alerts.map((a) => (
+                    <div
+                      key={a.watch_id}
+                      className={cn(
+                        'heading rounded-lg border px-4 py-3',
+                        a.severity === 'critical'
+                          ? 'border-red-500/30 bg-red-500/5'
+                          : 'border-amber-500/30 bg-amber-500/5',
+                      )}
+                    >
+                      <div className="line flex-1">
+                        <Badge variant={a.severity === 'critical' ? 'destructive' : 'warning'}>
+                          已静默 {a.days_since_last_change} 天
+                        </Badge>
+                        <b title={a.path} className="max-w-full truncate">
+                          {a.name}
+                        </b>
+                        <Tags tags={a.tags} />
+                        <span className="sub">阈值 {a.silent_days_threshold} 天</span>
+                      </div>
+                      <div className="line">
+                        <Jump id={a.item_id} />
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            d(
+                              openWatch(
+                                watches.find((w) => w.item_id === a.item_id) ?? {
+                                  ...a,
+                                  is_folder: true,
+                                },
+                              ),
+                            )
+                          }
+                        >
+                          编辑阈值
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              )}
+              <section>
+                <h3 className="mb-3">
+                  按 Tag 查看 <span className="sub">{data.tags.length}</span>
+                </h3>
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,350px),1fr))] gap-4">
+                  {data.tags.map((t) => (
+                    <TagPulseCard item={t} days={days} key={t.tag} />
+                  ))}
+                </div>
+                {!data.tags.length && (
+                  <Button variant="outline" onClick={() => d(setActiveView('watchlist'))}>
+                    为关注项目添加 Tag
+                  </Button>
+                )}
+              </section>
+              <section>
+                <h3 className="line mb-3">
+                  <Flame className="size-4 text-orange-500" />
+                  {hours}h 热点文件
+                </h3>
+                <Card className="divide-y">
+                  {data.hotspots.map((f) => (
+                    <div
+                      className="grid grid-cols-[minmax(0,2fr)_auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-4 p-4"
+                      key={f.item_id}
+                    >
+                      <div className="truncate" title={f.path}>
+                        {f.name}
+                      </div>
+                      <Badge variant="warning">{f.edit_count} 次编辑</Badge>
+                      <span className="sub truncate" title={f.modifiers.join('、')}>
+                        {f.modifiers.join('、')}
+                      </span>
+                      <Tags tags={f.tags} />
+                      <Diff id={f.item_id} />
+                    </div>
+                  ))}
+                  {!data.hotspots.length && <p className="sub p-5">暂无反复编辑的文件</p>}
+                </Card>
+              </section>
+            </>
+          )}
+        </>
+      )}
+      {perf && (
+        <footer className="heading sub border-t pt-4">
+          <span>
+            查询 P50 / P95 {perf.query_p50_ms} / {perf.query_p95_ms} ms
+          </span>
+          <span>索引节点 {formatCount(perf.indexed_nodes)}</span>
+          <span>RSS {perf.rss_mb} MB</span>
+          <span>
+            运行 {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
+          </span>
+          <span>SSE 客户端 {perf.sse_clients}</span>
+        </footer>
+      )}
+    </div>
+  );
+}
