@@ -1,0 +1,411 @@
+export type DriveAdapterType =
+  | 'macos-onedrive-dbfs'
+  | 'sync-engine-only'
+  | 'generic-filesystem';
+
+export interface DriveSourceConfig {
+  id: string;
+  label: string;
+  adapter: DriveAdapterType;
+  enabled: boolean;
+  /** macOS OneDrive dbfs.db absolute path (for macos-onedrive-dbfs) */
+  dbfsPath?: string;
+  /** OneDrive SyncEngineDatabase.db absolute path (optional metadata enrichment or sync-engine-only) */
+  syncDbPath?: string;
+  /** Local cloud mount / folder path (for on-demand diff reading or generic-filesystem adapter) */
+  mountRootPath?: string;
+  /** Optional list of top-level folder names to index (empty = index all top-level scopes) */
+  includeRootFolders?: string[];
+  pollIntervalMs?: number;
+}
+
+export interface DiscoveredDriveSource {
+  id: string;
+  label: string;
+  adapter: DriveAdapterType;
+  dbfsPath?: string;
+  syncDbPath?: string;
+  mountRootPath?: string;
+  detectedRootFolders: string[];
+  itemCountEstimate?: number;
+  status: 'ready' | 'partial' | 'locked';
+  notes: string;
+}
+
+export interface LlmConfig {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+export interface WebhookConfig {
+  enabled: boolean;
+  url: string;
+  provider: 'feishu' | 'teams' | 'generic';
+}
+
+export interface AppSettings {
+  driveSources: DriveSourceConfig[];
+  defaultSilentDays: number;
+  hotspotWindowHours: number;
+  hotspotMinEdits: number;
+  maxDiffFileSizeMb: number;
+  autoEvictAfterDiff: boolean;
+  llm: LlmConfig;
+  webhook: WebhookConfig;
+}
+
+export interface ScopeSummary {
+  scope_key: string;
+  root_id: number;
+  display_name: string;
+  web_url: string;
+  total_files: number;
+  total_folders: number;
+  total_size: number;
+  cloud_only_files: number;
+  downloaded_files: number;
+  latest_mtime: number;
+}
+
+export interface WatchRef {
+  id: number;
+  tags: string[];
+  description: string;
+  silent_days?: number;
+}
+
+export interface TreeItem {
+  id: number;
+  parent_id: number;
+  scope_key: string;
+  is_folder: number; // 1 = folder, 0 = file
+  name: string;
+  ext: string;
+  size: number;
+  direct_children: number;
+  total_files: number;
+  total_folders: number;
+  cloud_only_files: number;
+  materialized: number; // 1 = cached locally, 0 = cloud-only
+  ctime: number;
+  mtime: number;
+  last_change: number;
+  last_action: string;
+  uti: string;
+  content_hash: string;
+  etag: string;
+  modified_by: string;
+  created_by: string;
+  shared_item: number;
+  irm_encrypted: number;
+  media_width: number | null;
+  media_height: number | null;
+  media_duration: number | null;
+  path?: string;
+  parent_path?: string;
+  watch?: WatchRef | null;
+}
+
+export interface WatchItem {
+  id: number;
+  item_id: number;
+  scope_key: string;
+  is_folder: boolean;
+  name: string;
+  path: string;
+  tags: string[];
+  description: string;
+  include_subfolders: boolean;
+  silent_days: number;
+  created_at: number;
+  updated_at: number;
+  update_count?: number;
+  unread_count?: number;
+  latest_update_at?: number;
+  size?: number;
+  total_files?: number;
+  total_folders?: number;
+  cloud_only_files?: number;
+  materialized?: boolean;
+  mtime?: number;
+  modified_by?: string;
+  ext?: string;
+}
+
+export interface MatchedWatch {
+  watch_id: number;
+  item_id: number;
+  name: string;
+  path: string;
+  is_folder: boolean;
+  tags: string[];
+  description: string;
+}
+
+export interface UpdateEvent {
+  id: number;
+  anchor: number;
+  item_id: number;
+  parent_id?: number;
+  old_parent_id?: number;
+  scope_key: string;
+  is_folder: boolean;
+  tombstoned?: boolean;
+  name: string;
+  ext: string;
+  path: string;
+  old_path: string;
+  actions: string[];
+  size: number;
+  materialized: boolean;
+  modified_by: string;
+  created_by?: string;
+  ctime?: number;
+  mtime: number;
+  synced_at: number;
+  uti?: string;
+  content_hash: string;
+  matched_watches: MatchedWatch[];
+  is_watched: boolean;
+  is_read: boolean;
+  source: string;
+  received_at: number;
+}
+
+export interface WatcherStatus {
+  connected: boolean;
+  online: boolean;
+  last_heartbeat: number;
+  anchor: number | null;
+  pid: number | null;
+  mode: string | null;
+  sse_clients: number;
+  active_adapters?: string[];
+}
+
+export interface PerfMetrics {
+  uptime_sec: number;
+  rss_mb: number;
+  heap_used_mb: number;
+  total_requests: number;
+  query_p50_ms: number;
+  query_p95_ms: number;
+  avg_query_ms: number;
+  last_snapshot_ms: number | null;
+  indexed_nodes: number;
+  sse_clients: number;
+}
+
+export interface RootsResponse {
+  scopes: ScopeSummary[];
+  meta: Record<string, string>;
+  watch_count: number;
+  unread_watched: number;
+  total_updates: number;
+  watcher: WatcherStatus;
+  perf: PerfMetrics;
+}
+
+export interface ChildrenResponse {
+  parent_id: number;
+  total: number;
+  offset: number;
+  has_more: boolean;
+  items: TreeItem[];
+}
+
+export interface ItemDetailResponse {
+  item: TreeItem;
+  ancestors: TreeItem[];
+  inherited_watches: WatchItem[];
+}
+
+export interface SearchResponse {
+  items: TreeItem[];
+  truncated: boolean;
+  elapsed_ms: number;
+}
+
+export interface UpdateFilterModifier {
+  name: string;
+  count: number;
+  latest: number;
+  live_hits: number;
+}
+
+export interface UpdateFilterAction {
+  name: string;
+  live_count: number;
+}
+
+export interface UpdateFilterOptionsResponse {
+  modifiers: UpdateFilterModifier[];
+  actions: UpdateFilterAction[];
+}
+
+export interface UpdatesPageResponse {
+  items: UpdateEvent[];
+  offset: number;
+  limit: number;
+  total: number;
+  has_more: boolean;
+  live_count: number;
+  unread_watched: number;
+  watcher: WatcherStatus;
+}
+
+export interface HotspotFile {
+  item_id: number;
+  name: string;
+  path: string;
+  ext: string;
+  size: number;
+  materialized: boolean;
+  edit_count: number;
+  modifiers: string[];
+  tags: string[];
+  latest_at: number;
+}
+
+export interface SilentAlert {
+  watch_id: number;
+  item_id: number;
+  name: string;
+  path: string;
+  tags: string[];
+  description: string;
+  silent_days_threshold: number;
+  days_since_last_change: number;
+  last_change_at: number;
+  severity: 'warning' | 'critical';
+}
+
+export interface TagPulseCard {
+  tag: string;
+  watch_count: number;
+  watched_names: string[];
+  today_changes: number;
+  window_changes: number;
+  window_creates: number;
+  window_edits: number;
+  active_members: string[];
+  latest_change_at: number;
+  days_since_last_change: number;
+  is_silent: boolean;
+  hotspot_count: number;
+  recent_files: Array<{
+    item_id: number;
+    name: string;
+    path: string;
+    actions: string[];
+    modified_by: string;
+    synced_at: number;
+    size: number;
+    materialized: boolean;
+  }>;
+}
+
+export interface TagPulseResponse {
+  window_days: number;
+  generated_at: number;
+  summary: {
+    total_tags: number;
+    total_watched_items: number;
+    today_changes: number;
+    window_changes: number;
+    hotspot_count: number;
+    silent_alert_count: number;
+    active_member_count: number;
+  };
+  tags: TagPulseCard[];
+  hotspots: HotspotFile[];
+  silent_alerts: SilentAlert[];
+  perf: PerfMetrics;
+}
+
+export interface TeamMatrixCell {
+  member: string;
+  tag: string;
+  change_count: number;
+  file_count: number;
+  latest_at: number;
+  top_files: Array<{
+    item_id: number;
+    name: string;
+    path: string;
+    actions: string[];
+    synced_at: number;
+    size: number;
+  }>;
+}
+
+export interface TeamMatrixResponse {
+  window_days: number;
+  members: Array<{ name: string; total_changes: number; tag_count: number }>;
+  tags: string[];
+  cells: TeamMatrixCell[];
+}
+
+export interface DiffStructuredSummary {
+  core_change: string;
+  decisions_and_risks: string;
+  impact_and_people: string;
+  mode: 'llm' | 'heuristic';
+  model?: string;
+}
+
+export interface DiffLine {
+  type: 'context' | 'added' | 'removed';
+  text: string;
+}
+
+export interface DocDiffResult {
+  item_id: number;
+  name: string;
+  path: string;
+  ext: string;
+  size: number;
+  modified_by: string;
+  analyzed_at: number;
+  has_previous_snapshot: boolean;
+  added_lines: number;
+  removed_lines: number;
+  diff_lines: DiffLine[];
+  excerpt: string;
+  summary: DiffStructuredSummary;
+  was_cloud_only: boolean;
+  evicted_after_read: boolean;
+  evict_note: string;
+}
+
+export interface DigestRequest {
+  window_days: number;
+  tags?: string[];
+  include_silent?: boolean;
+  include_diffs?: boolean;
+}
+
+export interface DigestResponse {
+  title: string;
+  window_days: number;
+  generated_at: string;
+  markdown: string;
+  stats: {
+    tags_covered: number;
+    total_changes: number;
+    contributors: number;
+    silent_alerts: number;
+  };
+}
+
+export interface SseUpdatePayload {
+  events: UpdateEvent[];
+  watched_alerts: UpdateEvent[];
+  unread_watched: number;
+  tree_changed: boolean;
+  affected_parent_ids: number[];
+  deleted_ids: number[];
+  pushed_at: number;
+}

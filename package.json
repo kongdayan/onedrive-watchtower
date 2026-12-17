@@ -1,0 +1,33 @@
+{
+  "name": "onedrive-watchtower",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Content-Aware Enterprise Cloud Drive Watchtower (OneDrive / SharePoint Tag Pulse, Diff & Live Tree)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,green \"pnpm --filter @watchtower/server dev\" \"pnpm --filter @watchtower/web dev\"",
+    "start": "pnpm build && node --no-warnings packages/server/dist/index.js",
+    "start:fast": "node --no-warnings packages/server/dist/index.js",
+    "build": "pnpm --filter @watchtower/shared build && pnpm --filter @watchtower/server build && pnpm --filter @watchtower/web build",
+    "typecheck": "pnpm --filter @watchtower/shared build && pnpm -r typecheck",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "test": "pnpm --filter @watchtower/shared build && pnpm -r test",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.25.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0"
+  }
+}

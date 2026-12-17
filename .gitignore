@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.DS_Store
+.env
+.env.*
+data/
+*.db
+*.db-wal
+*.db-shm
+.watcher_cursor.json
+.worktrees/
+*.log
