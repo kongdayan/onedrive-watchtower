@@ -8,6 +8,7 @@ import {
   Radio,
   LoaderCircle,
 } from 'lucide-react';
+import { getPrimaryAction, type PrimaryAction } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { openDiff, openPreview, toast } from '@/store/appSlice';
@@ -116,19 +117,21 @@ export function Tags({ tags }: { tags: string[] }) {
     </div>
   );
 }
+const ACTION_VARIANT: Record<
+  PrimaryAction,
+  'destructive' | 'purple' | 'success' | 'info' | 'secondary'
+> = {
+  删除: 'destructive',
+  移动: 'purple',
+  重命名: 'purple',
+  新建: 'success',
+  内容变更: 'info',
+  云端同步: 'secondary',
+};
 export function Action({ actions }: { actions: string[] }) {
-  const a = actions.join(' ').toLowerCase();
-  const [label, variant] = /删除|delete|removed/.test(a)
-    ? (['删除', 'destructive'] as const)
-    : /移动|重命名|move|rename/.test(a)
-      ? (['移动/重命名', 'purple'] as const)
-      : /新建|创建|create|add/.test(a)
-        ? (['新建', 'success'] as const)
-        : /内容|修改|编辑|edit|change|modify|modified|update/.test(a)
-          ? (['内容变更', 'info'] as const)
-          : (['云端同步', 'secondary'] as const);
+  const label = getPrimaryAction(actions);
   return (
-    <Badge title={actions.join(' · ')} variant={variant}>
+    <Badge title={actions.join(' · ')} variant={ACTION_VARIANT[label]}>
       {label}
     </Badge>
   );

@@ -1,20 +1,43 @@
 import type { DatabaseSync as Db, SQLInputValue } from 'node:sqlite';
-import type {
-  ChildrenResponse,
-  ItemDetailResponse,
-  MatchedWatch,
-  RootsResponse,
-  ScopeSummary,
-  SearchResponse,
-  TreeItem,
-  UpdateEvent,
-  UpdateFilterOptionsResponse,
-  UpdatesPageResponse,
-  WatchItem,
-  WatcherStatus,
+import {
+  getPrimaryAction,
+  PRIMARY_ACTION_ORDER,
+  type ChildrenResponse,
+  type ItemDetailResponse,
+  type MatchedWatch,
+  type PrimaryAction,
+  type RootsResponse,
+  type ScopeSummary,
+  type SearchResponse,
+  type TreeItem,
+  type UpdateEvent,
+  type UpdateFilterOptionsResponse,
+  type UpdatesPageResponse,
+  type WatchItem,
+  type WatcherStatus,
 } from '@watchtower/shared';
 import { count, now, one, rows } from './database.js';
 import { offlineStatus } from '../services/sse-hub.js';
+
+const CANONICAL_ACTIONS = new Set<string>(PRIMARY_ACTION_ORDER);
+
+const LIVE_PRIMARY_ACTION_SQL = `CASE
+  WHEN EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value='删除') THEN '删除'
+  WHEN EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value='移动') THEN '移动'
+  WHEN EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value='重命名') THEN '重命名'
+  WHEN EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value='新建') THEN '新建'
+  WHEN EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value='内容变更') THEN '内容变更'
+  ELSE '云端同步'
+END`;
+
+const HIST_PRIMARY_ACTION_SQL = `CASE
+  WHEN instr('+'||last_action||'+','+删除+')>0 THEN '删除'
+  WHEN instr('+'||last_action||'+','+移动+')>0 THEN '移动'
+  WHEN instr('+'||last_action||'+','+重命名+')>0 THEN '重命名'
+  WHEN instr('+'||last_action||'+','+新建+')>0 THEN '新建'
+  WHEN instr('+'||last_action||'+','+内容变更+')>0 THEN '内容变更'
+  ELSE '云端同步'
+END`;
 
 export function unreadWatched(db: Db) {
   return count(db, 'SELECT count(*) n FROM update_events WHERE is_watched=1 AND is_read=0');
@@ -323,16 +346,24 @@ export function queryUpdateFilterOptions(state: Db, meta: Db): UpdateFilterOptio
   for (const { last_action } of rows<{ last_action: string }>(
     meta,
     'SELECT DISTINCT last_action FROM items WHERE is_folder=0',
-  ))
-    for (const a of last_action.split('+')) actions.set(a, 0);
+  )) {
+    const primary = getPrimaryAction(last_action ? last_action.split('+') : []);
+    if (!actions.has(primary)) actions.set(primary, 0);
+  }
   for (const { name, n } of rows<{ name: string; n: number }>(
     state,
-    'SELECT value name,count(*) n FROM update_events,json_each(actions_json) GROUP BY value',
+    `SELECT (${LIVE_PRIMARY_ACTION_SQL}) name, count(*) n FROM update_events GROUP BY name`,
   ))
     actions.set(name, n);
+  const rank = (name: string) => {
+    const idx = PRIMARY_ACTION_ORDER.indexOf(name as PrimaryAction);
+    return idx >= 0 ? idx : PRIMARY_ACTION_ORDER.length;
+  };
   return {
     modifiers: mods.sort((a, b) => b.latest - a.latest),
-    actions: Array.from(actions, ([name, live_count]) => ({ name, live_count })),
+    actions: Array.from(actions, ([name, live_count]) => ({ name, live_count })).sort(
+      (a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name),
+    ),
   };
 }
 type LiveRow = Omit<
@@ -412,8 +443,13 @@ export function queryInfiniteUpdates(
     hargs.push(modifiedBy);
   }
   if (action) {
-    live.push('EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?)');
-    hist.push("instr('+'||last_action||'+','+'||?||'+')>0");
+    if (CANONICAL_ACTIONS.has(action)) {
+      live.push(`(${LIVE_PRIMARY_ACTION_SQL})=?`);
+      hist.push(`(${HIST_PRIMARY_ACTION_SQL})=?`);
+    } else {
+      live.push('EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?)');
+      hist.push("instr('+'||last_action||'+','+'||?||'+')>0");
+    }
     largs.push(action);
     hargs.push(action);
   }

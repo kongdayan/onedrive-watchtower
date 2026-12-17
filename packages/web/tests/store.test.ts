@@ -128,6 +128,8 @@ describe('updates', () => {
         { ...event, id: 4, is_watched: false },
         { ...event, id: 5, modified_by: 'Bob' },
         { ...event, id: 6, actions: ['新建'] },
+        { ...event, id: 61, actions: ['新建', '内容变更'] },
+        { ...event, id: 62, actions: ['移动', '内容变更'] },
         { ...event, id: 7, matched_watches: [] },
       ]),
     );

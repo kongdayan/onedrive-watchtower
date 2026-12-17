@@ -214,7 +214,7 @@ it('combines deduplicated live and historical pages with all filters, counts, an
       queryInfiniteUpdates(s, m, { modifiedBy: 'Amy', tag: 'green', action: '内容变更' }).items.map(
         (i) => i.item_id,
       ),
-    ).toEqual([12, 13]);
+    ).toEqual([12]);
     expect(queryInfiniteUpdates(s, m, { tag: 'unknown' }).total).toBe(0);
     expect(queryInfiniteUpdates(s, m, { action: '新建' }).total).toBe(3);
     expect(queryUpdateFilterOptions(s, m).modifiers).toContainEqual(

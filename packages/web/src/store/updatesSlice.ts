@@ -1,5 +1,9 @@
 import { createAsyncThunk, createSlice, isAnyOf, type PayloadAction } from '@reduxjs/toolkit';
-import type { UpdateEvent, UpdateFilterOptionsResponse } from '@watchtower/shared';
+import {
+  getPrimaryAction,
+  type UpdateEvent,
+  type UpdateFilterOptionsResponse,
+} from '@watchtower/shared';
 import { api, type Filters } from '@/api/client';
 import { markRead } from './appSlice';
 
@@ -74,7 +78,7 @@ const updatesSlice = createSlice({
           (e) =>
             (!s.watchedOnly || e.is_watched) &&
             (!s.modifiedBy || s.modifiedBy === e.modified_by) &&
-            (!s.action || e.actions.includes(s.action)) &&
+            (!s.action || getPrimaryAction(e.actions) === s.action) &&
             (!s.tag || e.matched_watches.some((w) => w.tags.includes(s.tag))),
         ),
         s.items,
