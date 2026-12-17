@@ -1,0 +1,494 @@
+import type { DatabaseSync as Db, SQLInputValue } from 'node:sqlite';
+import type {
+  ChildrenResponse,
+  ItemDetailResponse,
+  MatchedWatch,
+  RootsResponse,
+  ScopeSummary,
+  SearchResponse,
+  TreeItem,
+  UpdateEvent,
+  UpdateFilterOptionsResponse,
+  UpdatesPageResponse,
+  WatchItem,
+  WatcherStatus,
+} from '@watchtower/shared';
+import { count, now, one, rows } from './database.js';
+import { offlineStatus } from '../services/sse-hub.js';
+
+export function unreadWatched(db: Db) {
+  return count(db, 'SELECT count(*) n FROM update_events WHERE is_watched=1 AND is_read=0');
+}
+export function getScopesAndMeta(meta: Db, state: Db): Omit<RootsResponse, 'watcher' | 'perf'> {
+  return {
+    scopes: rows<ScopeSummary>(meta, 'SELECT * FROM scopes ORDER BY display_name COLLATE NOCASE'),
+    meta: Object.fromEntries(
+      rows<{ key: string; value: string }>(meta, 'SELECT * FROM meta_info').map((r) => [
+        r.key,
+        r.value,
+      ]),
+    ),
+    watch_count: count(state, 'SELECT count(*) n FROM watchlist'),
+    unread_watched: unreadWatched(state),
+    total_updates: count(state, 'SELECT count(*) n FROM update_events'),
+  };
+}
+export function normalizeTags(raw: unknown): string[] {
+  const tags = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,，;；\n]/) : [];
+  return [
+    ...new Set(
+      tags
+        .filter((t): t is string => typeof t === 'string')
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+type WatchRow = Omit<WatchItem, 'tags' | 'include_subfolders' | 'is_folder'> & {
+  tags_json: string;
+  include_subfolders: number;
+  is_folder: number;
+};
+function watchFromRow({ tags_json, is_folder, include_subfolders, ...r }: WatchRow): WatchItem {
+  return {
+    ...r,
+    is_folder: !!is_folder,
+    include_subfolders: !!include_subfolders,
+    tags: normalizeTags(JSON.parse(tags_json)),
+  };
+}
+export function watches(db: Db) {
+  return rows<WatchRow>(db, 'SELECT * FROM watchlist ORDER BY updated_at DESC,id DESC').map(
+    watchFromRow,
+  );
+}
+function attach(items: TreeItem[], list: WatchItem[]) {
+  const refs = new Map(
+    list.map(({ item_id, id, tags, description, silent_days }) => [
+      item_id,
+      { id, tags, description, silent_days },
+    ]),
+  );
+  for (const item of items) item.watch = refs.get(item.id) ?? null;
+}
+export function lineage(meta: Db, id: number): TreeItem[] {
+  const chain = rows<TreeItem>(
+    meta,
+    `WITH RECURSIVE ancestors AS (
+    SELECT * FROM items WHERE id=? UNION SELECT i.* FROM items i JOIN ancestors a ON a.parent_id=i.id WHERE a.parent_id<>0
+  ) SELECT * FROM ancestors`,
+    id,
+  ).reverse();
+  let path = '';
+  for (const item of chain) {
+    item.parent_path = path;
+    path += '/' + item.name;
+    item.path = path;
+  }
+  return chain;
+}
+function paths(meta: Db, items: TreeItem[]) {
+  const cache = new Map<number, string>([[0, '']]);
+  for (const i of items) {
+    if (!cache.has(i.parent_id))
+      cache.set(i.parent_id, lineage(meta, i.parent_id).at(-1)?.path ?? '');
+    i.parent_path = cache.get(i.parent_id) ?? '';
+    i.path = i.parent_path + '/' + i.name;
+  }
+  return items;
+}
+interface ChildrenOptions {
+  parentId: number;
+  sort?: string;
+  order?: string;
+  filter?: string;
+  offset?: number;
+  limit?: number;
+}
+export function queryChildren(
+  meta: Db,
+  state: Db,
+  { parentId, sort, order, filter, offset = 0, limit = 100 }: ChildrenOptions,
+): ChildrenResponse {
+  const column =
+    sort && ['size', 'mtime', 'ctime', 'last_change', 'ext', 'modified_by'].includes(sort)
+      ? sort
+      : 'name COLLATE NOCASE';
+  const dir = order?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+  let where = 'parent_id=?';
+  const args: SQLInputValue[] = [parentId];
+  switch (filter) {
+    case 'files':
+    case 'file':
+      where += ' AND is_folder=0';
+      break;
+    case 'folders':
+    case 'folder':
+      where += ' AND is_folder=1';
+      break;
+    case 'cloud':
+    case 'cloud_only':
+      where += ' AND is_folder=0 AND materialized=0';
+      break;
+    case 'local':
+    case 'downloaded':
+      where += ' AND is_folder=0 AND materialized=1';
+      break;
+    case 'watched':
+      where += ' AND id IN (SELECT value FROM json_each(?))';
+      args.push(JSON.stringify(watches(state).map((w) => w.item_id)));
+      break;
+    default:
+      if (filter && filter !== 'all') {
+        where += ' AND instr(lower(name),lower(?))>0';
+        args.push(filter);
+      }
+  }
+  const total = count(meta, 'SELECT count(*) n FROM items WHERE ' + where, ...args);
+  const items = rows<TreeItem>(
+    meta,
+    `SELECT * FROM items WHERE ${where} ORDER BY is_folder DESC,${column} ${dir},id LIMIT ? OFFSET ?`,
+    ...args,
+    limit,
+    offset,
+  );
+  attach(items, watches(state));
+  return {
+    parent_id: parentId,
+    total,
+    offset,
+    has_more: offset + items.length < total,
+    items: paths(meta, items),
+  };
+}
+export function queryItemDetail(meta: Db, state: Db, id: number): ItemDetailResponse | null {
+  const ancestors = lineage(meta, id);
+  const list = watches(state);
+  attach(ancestors, list);
+  const item = ancestors.pop();
+  if (!item) return null;
+  return {
+    item,
+    ancestors,
+    inherited_watches: list.filter(
+      (w) => w.is_folder && w.include_subfolders && ancestors.some((a) => a.id === w.item_id),
+    ),
+  };
+}
+export function searchItems(meta: Db, q: string, limit = 100): SearchResponse {
+  const start = performance.now();
+  const items = rows<TreeItem>(
+    meta,
+    'SELECT * FROM items WHERE instr(lower(name),lower(?))>0 ORDER BY name COLLATE NOCASE,id LIMIT ?',
+    q.trim(),
+    limit + 1,
+  );
+  return {
+    items: paths(meta, items.slice(0, limit)),
+    truncated: items.length > limit,
+    elapsed_ms: performance.now() - start,
+  };
+}
+export function queryRecentItems(meta: Db, hours: number, limit = 100) {
+  return paths(
+    meta,
+    rows<TreeItem>(
+      meta,
+      'SELECT * FROM items WHERE is_folder=0 AND max(mtime,last_change)>=? ORDER BY last_change DESC,mtime DESC,id DESC LIMIT ?',
+      now() - hours * 3600,
+      limit,
+    ),
+  );
+}
+export function queryLargeItems(meta: Db, minMb: number, limit = 100) {
+  return paths(
+    meta,
+    rows<TreeItem>(
+      meta,
+      'SELECT * FROM items WHERE is_folder=0 AND size>=? ORDER BY size DESC,id DESC LIMIT ?',
+      minMb * 1048576,
+      limit,
+    ),
+  );
+}
+export function listWatchlist(state: Db, meta?: Db): WatchItem[] {
+  const list = rows<WatchRow>(
+    state,
+    `WITH stats AS (
+    SELECT json_extract(m.value,'$.watch_id') wid,count(*) update_count,sum(1-e.is_read) unread_count,max(e.synced_at) latest_update_at
+    FROM update_events e,json_each(e.matched_watches_json) m WHERE e.is_watched=1 GROUP BY wid
+  ) SELECT w.*,coalesce(update_count,0) update_count,coalesce(unread_count,0) unread_count,coalesce(latest_update_at,0) latest_update_at
+    FROM watchlist w LEFT JOIN stats ON wid=w.id ORDER BY updated_at DESC,w.id DESC`,
+  ).map(watchFromRow);
+  if (meta) {
+    const query = meta.prepare(
+      'SELECT size,total_files,total_folders,cloud_only_files,materialized,mtime,modified_by,ext FROM items WHERE id=?',
+    );
+    for (const w of list) {
+      const item = query.get(w.item_id);
+      if (item) Object.assign(w, item, { materialized: !!item.materialized });
+    }
+  }
+  return list;
+}
+interface WatchInput {
+  item_id: number;
+  tags?: unknown;
+  description?: string;
+  include_subfolders?: boolean;
+  silent_days?: number;
+}
+export function upsertWatchItem(state: Db, meta: Db, input: WatchInput): WatchItem {
+  const item = lineage(meta, input.item_id).at(-1);
+  if (!item) throw new Error('Item not found');
+  const old = one<WatchRow>(state, 'SELECT * FROM watchlist WHERE item_id=?', item.id);
+  const row = one<WatchRow>(
+    state,
+    `INSERT INTO watchlist(item_id,scope_key,is_folder,name,path,tags_json,description,include_subfolders,silent_days,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET scope_key=excluded.scope_key,is_folder=excluded.is_folder,
+    name=excluded.name,path=excluded.path,tags_json=excluded.tags_json,description=excluded.description,
+    include_subfolders=excluded.include_subfolders,silent_days=excluded.silent_days,updated_at=excluded.updated_at RETURNING *`,
+    item.id,
+    item.scope_key,
+    item.is_folder,
+    item.name,
+    item.path ?? '',
+    input.tags === undefined ? (old?.tags_json ?? '[]') : JSON.stringify(normalizeTags(input.tags)),
+    input.description?.trim() ?? old?.description ?? '',
+    Number(input.include_subfolders ?? old?.include_subfolders ?? true),
+    input.silent_days ?? old?.silent_days ?? 7,
+    now(),
+    now(),
+  );
+  if (!row) throw new Error('Watch save failed');
+  return watchFromRow(row);
+}
+export function deleteWatchItem(db: Db, { id, item_id }: { id?: number; item_id?: number }) {
+  return (
+    db
+      .prepare('DELETE FROM watchlist WHERE ' + (id != null ? 'id=?' : 'item_id=?'))
+      .run(id ?? item_id ?? null).changes > 0
+  );
+}
+export function matchEventToWatches(
+  itemId: number,
+  path: string,
+  oldPath: string,
+  list: WatchItem[],
+): MatchedWatch[] {
+  return list
+    .filter(
+      (w) =>
+        w.item_id === itemId ||
+        (w.is_folder &&
+          w.include_subfolders &&
+          [path, oldPath].some((p) => p?.startsWith(w.path.replace(/\/+$/, '') + '/'))),
+    )
+    .map(({ id, item_id, name, path, is_folder, tags, description }) => ({
+      watch_id: id,
+      item_id,
+      name,
+      path,
+      is_folder,
+      tags,
+      description,
+    }));
+}
+export function markUpdatesRead(db: Db, { ids, all }: { ids?: number[]; all?: boolean }) {
+  if (all) db.exec('UPDATE update_events SET is_read=1 WHERE is_read=0');
+  else if (ids?.length)
+    db.prepare(
+      'UPDATE update_events SET is_read=1 WHERE id IN (SELECT value FROM json_each(?))',
+    ).run(JSON.stringify(ids));
+  return unreadWatched(db);
+}
+export function queryUpdateFilterOptions(state: Db, meta: Db): UpdateFilterOptionsResponse {
+  const mods = rows<UpdateFilterOptionsResponse['modifiers'][number]>(
+    meta,
+    `SELECT modified_by name,count(*) count,max(last_change) latest,0 live_hits FROM items
+    WHERE is_folder=0 AND modified_by<>'' GROUP BY modified_by`,
+  );
+  const byName = new Map(mods.map((m) => [m.name, m]));
+  for (const m of rows<(typeof mods)[number]>(
+    state,
+    "SELECT modified_by name,count(*) live_hits,max(synced_at) latest,0 count FROM update_events WHERE modified_by<>'' GROUP BY modified_by",
+  )) {
+    const prev = byName.get(m.name);
+    if (prev) {
+      prev.live_hits = m.live_hits;
+      prev.latest = Math.max(prev.latest, m.latest);
+    } else mods.push(m);
+  }
+  const actions = new Map<string, number>();
+  for (const { last_action } of rows<{ last_action: string }>(
+    meta,
+    'SELECT DISTINCT last_action FROM items WHERE is_folder=0',
+  ))
+    for (const a of last_action.split('+')) actions.set(a, 0);
+  for (const { name, n } of rows<{ name: string; n: number }>(
+    state,
+    'SELECT value name,count(*) n FROM update_events,json_each(actions_json) GROUP BY value',
+  ))
+    actions.set(name, n);
+  return {
+    modifiers: mods.sort((a, b) => b.latest - a.latest),
+    actions: Array.from(actions, ([name, live_count]) => ({ name, live_count })),
+  };
+}
+type LiveRow = Omit<
+  UpdateEvent,
+  'actions' | 'matched_watches' | 'is_read' | 'is_watched' | 'materialized' | 'is_folder'
+> & {
+  event_key: string;
+  actions_json: string;
+  matched_watches_json: string;
+  is_read: number;
+  is_watched: number;
+  materialized: number;
+  is_folder: number;
+};
+export function liveEvent({
+  event_key: _key,
+  actions_json,
+  matched_watches_json,
+  is_read,
+  is_watched,
+  materialized,
+  is_folder,
+  ...row
+}: LiveRow): UpdateEvent {
+  return {
+    ...row,
+    actions: JSON.parse(actions_json),
+    matched_watches: JSON.parse(matched_watches_json),
+    is_read: !!is_read,
+    is_watched: !!is_watched,
+    materialized: !!materialized,
+    is_folder: !!is_folder,
+  };
+}
+interface UpdatesOptions {
+  offset?: number;
+  limit?: number;
+  watchedOnly?: boolean;
+  modifiedBy?: string;
+  action?: string;
+  tag?: string;
+  watcher?: WatcherStatus;
+}
+export function queryInfiniteUpdates(
+  state: Db,
+  meta: Db,
+  { offset = 0, limit = 50, watchedOnly, modifiedBy, action, tag, watcher }: UpdatesOptions,
+): UpdatesPageResponse {
+  const live = ['1'],
+    hist = ['is_folder=0'];
+  const largs: SQLInputValue[] = [],
+    hargs: SQLInputValue[] = [];
+  const list = watches(state);
+  let cte = '';
+  if (watchedOnly || tag) {
+    live.push('is_watched=1');
+    if (tag) {
+      live.push(
+        "EXISTS(SELECT 1 FROM json_each(matched_watches_json) m,json_each(m.value,'$.tags') t WHERE t.value=?)",
+      );
+      largs.push(tag);
+    }
+    const roots = list
+      .filter((w) => !tag || w.tags.includes(tag))
+      .map((w) => [w.item_id, Number(w.is_folder && w.include_subfolders)]);
+    cte = `WITH RECURSIVE watched(id,expand) AS (
+      SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)
+      UNION SELECT i.id,i.is_folder FROM items i JOIN watched w ON i.parent_id=w.id WHERE w.expand=1
+    ) `;
+    hargs.push(JSON.stringify(roots));
+    hist.push('id IN (SELECT id FROM watched)');
+  }
+  if (modifiedBy) {
+    live.push('modified_by=?');
+    hist.push('modified_by=?');
+    largs.push(modifiedBy);
+    hargs.push(modifiedBy);
+  }
+  if (action) {
+    live.push('EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?)');
+    hist.push("instr('+'||last_action||'+','+'||?||'+')>0");
+    largs.push(action);
+    hargs.push(action);
+  }
+  const liveFrom = ' FROM update_events WHERE ' + live.join(' AND ');
+  const live_count = count(state, 'SELECT count(*) n' + liveFrom, ...largs);
+  const items = rows<LiveRow>(
+    state,
+    'SELECT *' + liveFrom + ' ORDER BY synced_at DESC,id DESC LIMIT ? OFFSET ?',
+    ...largs,
+    limit,
+    offset,
+  ).map(liveEvent);
+  // Keep separate DB handles read-only. Pass one bound ID set, even for long histories.
+  if (live_count) {
+    hist.push('id NOT IN (SELECT value FROM json_each(?))');
+    hargs.push(
+      String(
+        state.prepare('SELECT json_group_array(DISTINCT item_id) ids' + liveFrom).get(...largs)
+          ?.ids,
+      ),
+    );
+  }
+  const from = ' FROM items WHERE ' + hist.join(' AND ');
+  const total = live_count + count(meta, cte + 'SELECT count(*) n' + from, ...hargs);
+  if (items.length < limit) {
+    const history = rows<TreeItem>(
+      meta,
+      cte + 'SELECT *' + from + ' ORDER BY last_change DESC,mtime DESC,id DESC LIMIT ? OFFSET ?',
+      ...hargs,
+      limit - items.length,
+      Math.max(0, offset - live_count),
+    );
+    for (const i of paths(meta, history)) {
+      const path = i.path ?? '';
+      const matched_watches = matchEventToWatches(
+        i.id,
+        path,
+        '',
+        list.filter((w) => w.scope_key === i.scope_key),
+      );
+      items.push({
+        id: -i.id,
+        item_id: i.id,
+        parent_id: i.parent_id,
+        anchor: 0,
+        name: i.name,
+        path,
+        old_path: '',
+        scope_key: i.scope_key,
+        is_folder: false,
+        ext: i.ext,
+        size: i.size,
+        mtime: i.mtime,
+        materialized: !!i.materialized,
+        modified_by: i.modified_by,
+        created_by: i.created_by,
+        content_hash: i.content_hash,
+        actions: i.last_action.split('+'),
+        matched_watches,
+        is_watched: matched_watches.length > 0,
+        is_read: true,
+        source: 'snapshot',
+        synced_at: i.last_change || i.mtime,
+        received_at: i.last_change || i.mtime,
+      });
+    }
+  }
+  return {
+    items,
+    total,
+    offset,
+    limit,
+    live_count,
+    has_more: offset + items.length < total,
+    unread_watched: unreadWatched(state),
+    watcher: watcher ?? offlineStatus(),
+  };
+}
