@@ -1,6 +1,19 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { withStateDb } from './db/database.js';
 import { loadSettings } from './services/settings.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const DOTENV_PATH = path.join(REPO_ROOT, '.env');
+if (existsSync(DOTENV_PATH) && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile(DOTENV_PATH);
+  } catch {
+    /* Ignore unreadable optional .env file. */
+  }
+}
 
 const HOST = process.env.WATCHTOWER_HOST || '127.0.0.1';
 const PORT = Number(process.env.WATCHTOWER_PORT || process.env.PORT || 8765);

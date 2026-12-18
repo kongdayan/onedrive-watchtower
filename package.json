@@ -2,7 +2,24 @@
   "name": "onedrive-watchtower",
   "version": "1.0.0",
   "private": true,
-  "description": "Content-Aware Enterprise Cloud Drive Watchtower (OneDrive / SharePoint Tag Pulse, Diff & Live Tree)",
+  "license": "MIT",
+  "description": "Zero-download, content-aware enterprise cloud drive & Teams meeting intelligence radar (OneDrive / SharePoint Tag Pulse, Deep Diff & Live Tree)",
+  "homepage": "https://github.com/kongdayan/onedrive-watchtower#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kongdayan/onedrive-watchtower.git"
+  },
+  "keywords": [
+    "onedrive",
+    "sharepoint",
+    "microsoft-teams",
+    "diff",
+    "knowledge-management",
+    "watchtower",
+    "nodejs",
+    "react",
+    "typescript"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.5.0"

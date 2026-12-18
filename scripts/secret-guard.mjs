@@ -302,7 +302,7 @@ export function scanFileContent(filePath, content, options = {}) {
     homePathRe.lastIndex = 0;
     for (const m of line.matchAll(homePathRe)) {
       const user = (m[1] ?? '').toLowerCase();
-      if (!user || SAFE_HOME_USERNAMES.has(user)) continue;
+      if (!user || /^\.+$/.test(user) || SAFE_HOME_USERNAMES.has(user)) continue;
       hits.push({
         file: normalized,
         line: lineNo,
