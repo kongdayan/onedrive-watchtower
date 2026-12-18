@@ -18,11 +18,7 @@ export function stableId(source: DriveSourceConfig, key: string) {
 export function selected(source: DriveSourceConfig, name: string) {
   return !source.includeRootFolders?.length || source.includeRootFolders.includes(name);
 }
-export function scopeKey(source: DriveSourceConfig, id: number, name: string) {
-  if (source.adapter === 'macos-onedrive-dbfs' && /business1$/i.test(source.id)) {
-    if (name === 'AI Hub - 文档') return 'ai_hub';
-    if (name === 'SJ AI Studio (SH) - 文档') return 'sj_ai_studio';
-  }
+export function scopeKey(source: DriveSourceConfig, id: number, _name?: string) {
   return source.id + ':' + id;
 }
 export function itemPath(item: TreeItem, index: Map<number, TreeItem>) {

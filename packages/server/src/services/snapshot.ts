@@ -1,8 +1,31 @@
 import { enabledSources, publish, publishSingleSource } from '../adapters/common.js';
 import { getAdapter } from '../adapters/index.js';
-import { withStateDb } from '../db/database.js';
+import { withMetaDb, withStateDb } from '../db/database.js';
 import { loadSettings } from './settings.js';
 import type { SseHub } from './sse-hub.js';
+
+function reconcileWatchlistScopes(stateDbPath: string, metaDbPath: string) {
+  try {
+    withMetaDb(metaDbPath, (metaDb) => {
+      withStateDb(stateDbPath, (stateDb) => {
+        const watches = stateDb
+          .prepare('SELECT id, item_id, scope_key FROM watchlist')
+          .all() as Array<{ id: number; item_id: number; scope_key: string }>;
+        if (!watches.length) return;
+        const lookup = metaDb.prepare('SELECT scope_key FROM items WHERE id=?');
+        const updWatch = stateDb.prepare('UPDATE watchlist SET scope_key=? WHERE id=?');
+        for (const w of watches) {
+          const row = lookup.get(w.item_id) as { scope_key?: string } | undefined;
+          if (row?.scope_key && row.scope_key !== w.scope_key) {
+            updWatch.run(row.scope_key, w.id);
+          }
+        }
+      });
+    });
+  } catch {
+    /* Best-effort scope_key alignment after snapshot rebuild. */
+  }
+}
 
 export async function rebuildSnapshotFromSettings(
   stateDbPath: string,
@@ -18,6 +41,7 @@ export async function rebuildSnapshotFromSettings(
     scans.push({ source, scan: await adapter.scan(source) });
   }
   const snapshot = publish(metaDbPath, scans);
+  reconcileWatchlistScopes(stateDbPath, metaDbPath);
   const duration_ms = Math.round(performance.now() - start);
   hub.recordSnapshot(duration_ms, snapshot.total_nodes);
   const result = { ok: true, duration_ms, ...snapshot };
@@ -44,6 +68,7 @@ export async function rebuildSingleSourceSnapshot(
   const adapter = getAdapter(source.adapter);
   const scan = await adapter.scan(source);
   const snapshot = publishSingleSource(metaDbPath, source, scan);
+  reconcileWatchlistScopes(stateDbPath, metaDbPath);
   const duration_ms = Math.round(performance.now() - start);
   hub.recordSnapshot(duration_ms, snapshot.total_nodes);
   const result = {

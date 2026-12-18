@@ -3,7 +3,7 @@ import { buildAppUrl, encodeReadablePath, parseAppUrl } from '@/lib/urlState';
 
 describe('urlState deep-link codec', () => {
   it('keeps path slashes readable while safely encoding special characters', () => {
-    const raw = '/SJ AI Studio (SH) - 文档/20 Projects/Q&A #1/SMEC CV template.dotx';
+    const raw = '/Team Studio - 文档/20 Projects/Q&A #1/Resume template.dotx';
     const encoded = encodeReadablePath(raw);
     expect(encoded).toContain('/20%20Projects/Q%26A%20%231/');
     expect(encoded.startsWith('/')).toBe(true);
@@ -18,7 +18,7 @@ describe('urlState deep-link codec', () => {
   });
 
   it('round-trips LiveUpdates diff deep links with filters and preview tab', () => {
-    const diffPath = '/AI Hub - 文档/Global AI Studio/02_Team_Memory/ONTOLOGY.md';
+    const diffPath = '/Team Docs - 文档/Workspace/02_Notes/ARCHITECTURE.md';
     const url = buildAppUrl({
       view: 'updates',
       diffId: 42,
@@ -27,14 +27,14 @@ describe('urlState deep-link codec', () => {
       updatesFilters: {
         watchedOnly: true,
         tag: '核心项目',
-        modifiedBy: 'Yong Zheng LAI',
+        modifiedBy: 'Alex Chen',
         action: '内容变更',
       },
     });
     expect(url).toContain('/updates?');
     expect(url).toContain('watched=1');
     expect(url).toContain('tab=preview');
-    expect(url).toContain('diff=/AI%20Hub');
+    expect(url).toContain('diff=/Team%20Docs');
 
     const parsed = parseAppUrl(new URL(url, 'http://127.0.0.1:8765'));
     expect(parsed).toMatchObject({
@@ -44,14 +44,14 @@ describe('urlState deep-link codec', () => {
       updatesFilters: {
         watchedOnly: true,
         tag: '核心项目',
-        modifiedBy: 'Yong Zheng LAI',
+        modifiedBy: 'Alex Chen',
         action: '内容变更',
       },
     });
   });
 
   it('uses compact diff=1 when diffing the currently selected Finder file', () => {
-    const p = '/SJ AI Studio (SH) - 文档/20 Projects/PursuitAI/README.md';
+    const p = '/Team Studio - 文档/20 Projects/ProjectAlpha/README.md';
     const url = buildAppUrl({
       view: 'finder',
       finderPath: p,
@@ -59,9 +59,9 @@ describe('urlState deep-link codec', () => {
       diffPath: p,
       diffTab: 'diff',
     });
-    expect(url).toContain('path=/SJ%20AI%20Studio');
+    expect(url).toContain('path=/Team%20Studio');
     expect(url).toContain('&diff=1');
-    expect(url.match(/PursuitAI/g)).toHaveLength(1);
+    expect(url.match(/ProjectAlpha/g)).toHaveLength(1);
 
     const parsed = parseAppUrl(new URL(url, 'http://127.0.0.1:8765'));
     expect(parsed.view).toBe('finder');
@@ -70,11 +70,11 @@ describe('urlState deep-link codec', () => {
   });
 
   it('supports Teams meeting deep links and root ?path= shorthand', () => {
-    const teamUrl = buildAppUrl({ view: 'teams', meetingId: '01KTT3QQ' });
-    expect(teamUrl).toBe('/teams?meeting=01KTT3QQ');
+    const teamUrl = buildAppUrl({ view: 'teams', meetingId: 'MTG00042' });
+    expect(teamUrl).toBe('/teams?meeting=MTG00042');
     expect(parseAppUrl(new URL(teamUrl, 'http://127.0.0.1:8765'))).toMatchObject({
       view: 'teams',
-      meetingId: '01KTT3QQ',
+      meetingId: 'MTG00042',
     });
 
     const shorthand = parseAppUrl(new URL('/?path=/A/B/file.docx', 'http://127.0.0.1:8765'));

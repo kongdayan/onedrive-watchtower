@@ -198,7 +198,6 @@ function deriveSharePointSiteBase(rawUrl: string): string {
 function friendlyTenantLabel(org: string): string {
   if (!org) return '外部租户';
   if (/^microsoft/i.test(org)) return 'Microsoft';
-  if (/^temus/i.test(org)) return 'Temus';
   return org.replace(/365$/i, '').replace(/apc$/i, '').toUpperCase() || org;
 }
 
@@ -1082,7 +1081,7 @@ function getScanMeta(stateDb: DatabaseSync): {
 
 /**
  * Derives a normalized meeting series key so recurring meetings with the same theme
- * (e.g. "[SJ] Pursuit AI - Weekly Meeting") automatically share and inherit business Tags.
+ * (e.g. "[Team] Project Alpha - Weekly Sync") automatically share and inherit business Tags.
  */
 export function deriveMeetingSeriesKey(meeting: {
   id: string;

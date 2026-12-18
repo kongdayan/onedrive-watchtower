@@ -8,6 +8,7 @@
     "node": ">=22.5.0"
   },
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
     "dev": "concurrently -n server,web -c cyan,green \"pnpm --filter @watchtower/server dev\" \"pnpm --filter @watchtower/web dev\"",
     "start": "pnpm build && node --no-warnings packages/server/dist/index.js",
     "start:fast": "node --no-warnings packages/server/dist/index.js",
@@ -16,8 +17,10 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
+    "security:scan": "node scripts/secret-guard.mjs --all",
+    "security:staged": "node scripts/secret-guard.mjs --staged",
     "test": "pnpm --filter @watchtower/shared build && pnpm -r test",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "verify": "pnpm security:scan && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {
     "@eslint/js": "^9.25.0",

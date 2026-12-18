@@ -48,10 +48,9 @@ export function unreadWatched(db: Db) {
 function inferSourceId(scopeKey: string, meta: Record<string, string>): string {
   const mapped = meta['source:' + scopeKey];
   if (mapped) return mapped;
-  if (scopeKey === 'ai_hub' || scopeKey === 'sj_ai_studio') return 'Business1';
   const colon = scopeKey.indexOf(':');
   if (colon > 0) return scopeKey.slice(0, colon);
-  return 'default';
+  return 'Business1';
 }
 
 function readSavedDriveSources(state: Db) {

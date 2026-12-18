@@ -17,7 +17,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['packages/shared/**/*.ts', 'packages/server/**/*.ts'],
+    files: ['packages/shared/**/*.ts', 'packages/server/**/*.ts', 'scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2023,
       globals: {

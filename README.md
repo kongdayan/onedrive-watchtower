@@ -38,10 +38,25 @@ pnpm start
 pnpm dev
 ```
 
-完整质量门禁（ESLint + TypeScript 严格检查 + 全部单测与集成测试 + 生产构建）：
+完整质量门禁（敏感信息扫描 + ESLint + TypeScript 严格检查 + 全部单测与集成测试 + 生产构建）：
 
 ```bash
 pnpm run verify
+```
+
+## 提交前安全守卫（Pre-Commit Hook）
+
+仓库内置了零依赖的提交前安全扫描钩子（`.githooks/pre-commit` → `scripts/secret-guard.mjs`），在 `pnpm install` 时会自动通过 `git config core.hooksPath .githooks` 启用，自动拦截：
+
+- 本地数据库与敏感文件（`data/`、`*.db`、`.env*`、`*.pem` / `*.key`、`*cookies*.json` 等）
+- API Key、私钥、JWT、Bearer Token、真实 SharePoint `FedAuth` / `rtFa` Cookie 与 Teams / Slack Webhook URL
+- 非占位符的企业 SharePoint 租户域名与包含本机用户名的绝对路径
+- 可选在仓库根目录新建 `.secret-guard.local.json`（已 gitignore，参考 `.secret-guard.local.example.json`）补充本机私有公司/项目敏感词清单
+
+手动全量扫描仓库：
+
+```bash
+pnpm run security:scan
 ```
 
 ## 目录结构

@@ -100,26 +100,26 @@ const responses: Record<string, unknown> = {
     items: [
       {
         id: 'm1',
-        title: 'sj cv and sj projects',
-        file_title: 'sj cv and sj projects-20261204.mp4',
-        conv_topic: 'sj cv',
+        title: 'weekly project sync',
+        file_title: 'weekly project sync-20261204.mp4',
+        conv_topic: 'project sync',
         timestamp: '2026-12-04T08:02:38Z',
         timestamp_ms: Date.parse('2026-12-04T08:02:38Z'),
         duration: '1:28:18',
         duration_sec: 5298,
         content_types: 'Recording+Transcript',
         transcript_status: 'available',
-        organizer: 'Hui Huang Tan',
+        organizer: 'Alex Chen',
         organizer_id: 'org1',
-        initiator: 'Hui Huang Tan',
-        storage_owner: 'Hui Huang Tan',
+        initiator: 'Alex Chen',
+        storage_owner: 'Alex Chen',
         storage_type: 'MeetingOrganizerOneDrive',
         storage_bucket: 'OtherUserOneDrive',
         tenant_label: '',
-        recording_share_url: 'https://surbanajurong-my.sharepoint.com/:v:/p/huihuang_tan/IQ1',
+        recording_share_url: 'https://contoso-my.sharepoint.com/:v:/p/alex_chen/IQ1',
         recording_web_url: '',
         teams_recap_url: 'https://teams.microsoft.com/l/meetingrecap?driveId=b1&driveItemId=m1',
-        transcript_api_url: 'https://surbanajurong-my.sharepoint.com/personal/h/_api/v2.1/content',
+        transcript_api_url: 'https://contoso-my.sharepoint.com/personal/a/_api/v2.1/content',
         transcript_list_api_url: '',
         transcript_id: 'tr1',
         notes_url: '',
@@ -173,33 +173,33 @@ const responses: Record<string, unknown> = {
   '/api/item/by-path': { item: file, ancestors: [], inherited_watches: [], exact: true },
   '/api/digest/generate': {
     title: '简报',
-    markdown: '# 团队简报\n\n- **AI\\_at\\_SJ.xlsx** · Ada',
+    markdown: '# 团队简报\n\n- **Team\\_Plan\\_Q1.xlsx** · Ada',
     stats: { tags_covered: 1, total_changes: 1, contributors: 1, silent_alerts: 0 },
   },
   '/api/teams/meetings': {
     items: [
       {
         id: 'm1',
-        title: 'sj cv and sj projects',
-        file_title: 'sj cv and sj projects-20261204.mp4',
-        conv_topic: 'sj cv',
+        title: 'weekly project sync',
+        file_title: 'weekly project sync-20261204.mp4',
+        conv_topic: 'project sync',
         timestamp: '2026-12-04T08:02:38Z',
         timestamp_ms: Date.parse('2026-12-04T08:02:38Z'),
         duration: '1:28:18',
         duration_sec: 5298,
         content_types: 'Recording+Transcript',
         transcript_status: 'available',
-        organizer: 'Hui Huang Tan',
+        organizer: 'Alex Chen',
         organizer_id: 'org1',
-        initiator: 'Hui Huang Tan',
-        storage_owner: 'Hui Huang Tan',
+        initiator: 'Alex Chen',
+        storage_owner: 'Alex Chen',
         storage_type: 'MeetingOrganizerOneDrive',
         storage_bucket: 'OtherUserOneDrive',
         tenant_label: '',
-        recording_share_url: 'https://surbanajurong-my.sharepoint.com/:v:/p/huihuang_tan/IQ1',
+        recording_share_url: 'https://contoso-my.sharepoint.com/:v:/p/alex_chen/IQ1',
         recording_web_url: '',
         teams_recap_url: 'https://teams.microsoft.com/l/meetingrecap?driveId=b1&driveItemId=m1',
-        transcript_api_url: 'https://surbanajurong-my.sharepoint.com/personal/h/_api/v2.1/content',
+        transcript_api_url: 'https://contoso-my.sharepoint.com/personal/a/_api/v2.1/content',
         transcript_list_api_url: '',
         transcript_id: 'tr1',
         notes_url: '',
@@ -230,26 +230,26 @@ const responses: Record<string, unknown> = {
   '/api/teams/meetings/m1/transcript': {
     meeting: {
       id: 'm1',
-      title: 'sj cv and sj projects',
-      file_title: 'sj cv and sj projects-20261204.mp4',
-      conv_topic: 'sj cv',
+      title: 'weekly project sync',
+      file_title: 'weekly project sync-20261204.mp4',
+      conv_topic: 'project sync',
       timestamp: '2026-12-04T08:02:38Z',
       timestamp_ms: Date.parse('2026-12-04T08:02:38Z'),
       duration: '1:28:18',
       duration_sec: 5298,
       content_types: 'Recording+Transcript',
       transcript_status: 'available',
-      organizer: 'Hui Huang Tan',
+      organizer: 'Alex Chen',
       organizer_id: 'org1',
-      initiator: 'Hui Huang Tan',
-      storage_owner: 'Hui Huang Tan',
+      initiator: 'Alex Chen',
+      storage_owner: 'Alex Chen',
       storage_type: 'MeetingOrganizerOneDrive',
       storage_bucket: 'OtherUserOneDrive',
       tenant_label: '',
-      recording_share_url: 'https://surbanajurong-my.sharepoint.com/:v:/p/huihuang_tan/IQ1',
+      recording_share_url: 'https://contoso-my.sharepoint.com/:v:/p/alex_chen/IQ1',
       recording_web_url: '',
       teams_recap_url: 'https://teams.microsoft.com/l/meetingrecap?driveId=b1&driveItemId=m1',
-      transcript_api_url: 'https://surbanajurong-my.sharepoint.com/personal/h/_api/v2.1/content',
+      transcript_api_url: 'https://contoso-my.sharepoint.com/personal/a/_api/v2.1/content',
       transcript_list_api_url: '',
       transcript_id: 'tr1',
       notes_url: '',
@@ -331,14 +331,14 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(stackedInput).toBeTruthy();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(stackedInput, 'sj');
+      setter?.call(stackedInput, 'weekly');
       stackedInput?.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 200));
     });
     const meetingOpt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((n) =>
-      n.textContent?.includes('sj cv and sj projects'),
+      n.textContent?.includes('weekly project sync'),
     );
     expect(meetingOpt).toBeTruthy();
     await act(async () => meetingOpt?.click());
@@ -410,7 +410,7 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(cmdInput).toBeTruthy();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(cmdInput, 'sj');
+      setter?.call(cmdInput, 'weekly');
       cmdInput?.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => {
@@ -418,7 +418,7 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     });
     const searchDialogText = document.querySelector('[role=dialog]')?.textContent ?? '';
     expect(searchDialogText).toContain('report.md');
-    expect(searchDialogText).toContain('sj cv and sj projects');
+    expect(searchDialogText).toContain('weekly project sync');
     await click('[role=dialog] button', '关闭');
     await click('main button', '编辑关注');
     expect(document.querySelector('textarea')?.value).toBe('验收');
@@ -430,10 +430,10 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     await click('nav button', '周报');
     await click('main button', '生成简报');
     expect(el.textContent).toContain('团队简报');
-    expect(el.textContent).toContain('AI_at_SJ.xlsx');
-    expect(el.textContent).not.toContain('AI\\_at\\_SJ');
+    expect(el.textContent).toContain('Team_Plan_Q1.xlsx');
+    expect(el.textContent).not.toContain('Team\\_Plan\\_Q1');
     await click('nav button', 'Teams 会议');
-    expect(el.textContent).toContain('sj cv and sj projects');
+    expect(el.textContent).toContain('weekly project sync');
     expect(el.textContent).toContain('有 Transcript');
     await click('main button', '解读 / 详情');
     expect(document.querySelector('[role=dialog]')?.textContent).toContain('打开 SharePoint 在线回放页');

@@ -163,7 +163,7 @@ describe('PPTX deep extraction and structural diff', () => {
       </p:spTree></p:cSld></p:notes>`,
       diagram1Xml: `<dgm:dataModel><a:p><a:r><a:t>SmartArt Hub</a:t></a:r></a:p></dgm:dataModel>`,
       chart1Xml: `<c:chartSpace><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Revenue Growth</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:ser><c:tx><c:v>Q1</c:v></c:tx><c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>SG</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>42.5</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`,
-      commentAuthorsXml: `<p:cmAuthorLst><p:cmAuthor id="7" name="Florence"/></p:cmAuthorLst>`,
+      commentAuthorsXml: `<p:cmAuthorLst><p:cmAuthor id="7" name="Carol"/></p:cmAuthorLst>`,
       commentsXml: `<p:cmLst><p:cm authorId="7"><p:text>Please double check headcount</p:text></p:cm></p:cmLst>`,
     });
 
@@ -173,7 +173,7 @@ describe('PPTX deep extraction and structural diff', () => {
     expect(deep.text).toContain('[嵌入图表] 标题：Revenue Growth；Q1：SG=42.5');
     expect(deep.text).toContain('[演讲者备注] Remind VP about budget');
     expect(deep.text).not.toContain('[演讲者备注] 1');
-    expect(deep.text).toContain('[批注] Florence：Please double check headcount');
+    expect(deep.text).toContain('[批注] Carol：Please double check headcount');
     expect(deep.structure.slideCount).toBe(1);
     expect(deep.structure.notesCount).toBe(1);
     expect(deep.structure.commentsCount).toBe(1);
@@ -249,7 +249,7 @@ describe('PPTX deep extraction and structural diff', () => {
     const pptxPath = path.join(dir, 'org.pptx');
 
     const slideXml = `<p:sld xmlns:p="http://p" xmlns:a="http://a"><p:cSld><p:spTree>
-      <p:sp><p:txBody><a:p><a:r><a:t>SJ Hub Org</a:t></a:r></a:p></p:txBody></p:sp>
+      <p:sp><p:txBody><a:p><a:r><a:t>Demo Org Chart</a:t></a:r></a:p></p:txBody></p:sp>
     </p:spTree></p:cSld></p:sld>`;
     const v1 = await buildPptx({
       slide1Xml: slideXml,
@@ -279,7 +279,7 @@ describe('PPTX deep extraction and structural diff', () => {
         item: {
           id: 99,
           name: 'org.pptx',
-          path: '/AI Hub/org.pptx',
+          path: '/Team Docs/org.pptx',
           ext: 'pptx',
           size: v1.length,
           modified_by: 'Alice',
@@ -295,7 +295,7 @@ describe('PPTX deep extraction and structural diff', () => {
         item: {
           id: 99,
           name: 'org.pptx',
-          path: '/AI Hub/org.pptx',
+          path: '/Team Docs/org.pptx',
           ext: 'pptx',
           size: v2.length,
           modified_by: 'Bob',
@@ -414,7 +414,7 @@ describe('SharePoint auth expiry inspection, auto-renewal, and monitor', () => {
       metaDbPath,
       (db) => {
         db.prepare(
-          "INSERT INTO scopes(scope_key,root_id,display_name,web_url) VALUES ('s1',1,'AI Hub','https://contoso.sharepoint.com/sites/aihub')",
+          "INSERT INTO scopes(scope_key,root_id,display_name,web_url) VALUES ('s1',1,'Team Docs','https://contoso.sharepoint.com/sites/teamdocs')",
         ).run();
       },
       false,
@@ -468,20 +468,20 @@ describe('SharePoint auth expiry inspection, auto-renewal, and monitor', () => {
       'fetch',
       vi.fn(async (url: string) => {
         if (url.includes('/_api/web/currentuser')) {
-          return new Response(JSON.stringify({ Title: 'Wenyan Kong', Email: 'wk@contoso.com' }), {
+          return new Response(JSON.stringify({ Title: 'Demo User', Email: 'demo@contoso.com' }), {
             status: 200,
           });
         }
         const headers = new Headers({ 'content-type': 'application/json' });
         headers.append('set-cookie', `FedAuth=${newFed}; Path=/; Secure; HttpOnly`);
-        return new Response(JSON.stringify({ Title: 'AI Hub' }), { status: 200, headers });
+        return new Response(JSON.stringify({ Title: 'Team Docs' }), { status: 200, headers });
       }),
     );
 
     const renewed = await monitor.checkNow({ notifyWebhook: false });
     expect(renewed.state).toBe('valid');
-    expect(renewed.site_title).toBe('AI Hub');
-    expect(renewed.user_title).toBe('Wenyan Kong');
+    expect(renewed.site_title).toBe('Team Docs');
+    expect(renewed.user_title).toBe('Demo User');
     expect(renewed.last_renewed_at).toBeTruthy();
     const afterSettings = withStateDb(stateDbPath, loadSettings, true);
     expect(afterSettings.sharepoint?.credential).toContain(`FedAuth=${newFed}`);

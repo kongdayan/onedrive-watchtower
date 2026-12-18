@@ -12,3 +12,9 @@ data/
 .watcher_cursor.json
 .worktrees/
 *.log
+*.pem
+*.key
+*.p12
+*.pfx
+*cookies*.json
+.secret-guard.local.json

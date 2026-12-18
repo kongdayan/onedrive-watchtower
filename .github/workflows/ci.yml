@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Secret & sensitive data guard
+        run: pnpm security:scan
+
       - name: ESLint check
         run: pnpm lint
 

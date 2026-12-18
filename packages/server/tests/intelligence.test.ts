@@ -679,19 +679,19 @@ describe('digest and delivery', () => {
       );
       return zip.generateAsync({ type: 'nodebuffer' });
     };
-    const oldBuf = await makeDocx(['Handover Plan', 'Owner: Rachel', 'Budget: 100k']);
-    const newBuf = await makeDocx(['Handover Plan', 'Owner: Cat', 'Budget: 120k', 'Risk: delay 1 week']);
+    const oldBuf = await makeDocx(['Handover Plan', 'Owner: Alice', 'Budget: 100k']);
+    const newBuf = await makeDocx(['Handover Plan', 'Owner: Bob', 'Budget: 120k', 'Risk: delay 1 week']);
 
     const spConfig = { enabled: true, authMode: 'cookie' as const, credential: 'FedAuth=1; rtFa=2' };
-    const siteUrl = 'https://contoso.sharepoint.com/teams/AIHub';
+    const siteUrl = 'https://contoso.sharepoint.com/teams/TeamDocs';
     const guid = '3c621682-b6f0-44c8-950c-3b57566db1e8';
 
     const mockFetch = vi.fn(async (url: string) => {
       if (url.includes('/_api/web?$select=Title')) {
-        return Response.json({ Title: 'AI Hub', Url: siteUrl });
+        return Response.json({ Title: 'Team Docs', Url: siteUrl });
       }
       if (url.includes('/_api/web/currentuser')) {
-        return Response.json({ Title: 'Wen Yan KONG', Email: 'wenyan@example.com' });
+        return Response.json({ Title: 'Demo User', Email: 'demo@example.com' });
       }
       if (url.includes('/Versions?$select=')) {
         return Response.json({
@@ -704,7 +704,7 @@ describe('digest and delivery', () => {
               CheckInComment: '',
               IsCurrentVersion: false,
               Url: '_vti_history/512/Shared Documents/Handover.docx',
-              CreatedBy: { Title: 'Rachel' },
+              CreatedBy: { Title: 'Alice' },
             },
           ],
         });
@@ -715,7 +715,7 @@ describe('digest and delivery', () => {
           TimeLastModified: '2026-12-17T09:00:00Z',
           Length: newBuf.length,
           Name: 'Handover.docx',
-          ModifiedBy: { Title: 'Cat' },
+          ModifiedBy: { Title: 'Bob' },
         });
       }
       if (url.includes('/Versions(512)/$value')) {
@@ -729,7 +729,7 @@ describe('digest and delivery', () => {
     vi.stubGlobal('fetch', mockFetch);
 
     const conn = await testSharePointConnection(siteUrl, spConfig);
-    expect(conn).toMatchObject({ ok: true, site_title: 'AI Hub', user_title: 'Wen Yan KONG' });
+    expect(conn).toMatchObject({ ok: true, site_title: 'Team Docs', user_title: 'Demo User' });
 
     const versions = await listSharePointVersions(siteUrl, guid, spConfig);
     expect(versions.map((v) => v.version_label)).toEqual(['30.0', '29.0']);
@@ -739,10 +739,10 @@ describe('digest and delivery', () => {
       item: {
         id: 99198,
         name: 'Handover.docx',
-        path: '/AI Hub/Handover.docx',
+        path: '/Team Docs/Handover.docx',
         ext: 'docx',
         size: newBuf.length,
-        modified_by: 'Cat',
+        modified_by: 'Bob',
         content_hash: 'h',
       },
       siteUrl,
@@ -753,9 +753,9 @@ describe('digest and delivery', () => {
     expect(diff.has_previous_snapshot).toBe(true);
     expect(diff.left_version_label).toBe('v29.0');
     expect(diff.right_version_label).toBe('v30.0');
-    expect(diff.old_text).toContain('Owner: Rachel');
-    expect(diff.new_text).toContain('Owner: Cat');
-    expect(diff.split_rows?.some((r) => r.type === 'modified' && r.old_text === 'Owner: Rachel')).toBe(
+    expect(diff.old_text).toContain('Owner: Alice');
+    expect(diff.new_text).toContain('Owner: Bob');
+    expect(diff.split_rows?.some((r) => r.type === 'modified' && r.old_text === 'Owner: Alice')).toBe(
       true,
     );
     expect(diff.available_versions).toHaveLength(2);
@@ -767,10 +767,10 @@ describe('digest and delivery', () => {
       item: {
         id: 99198,
         name: 'Handover.docx',
-        path: '/AI Hub/Handover.docx',
+        path: '/Team Docs/Handover.docx',
         ext: 'docx',
         size: newBuf.length,
-        modified_by: 'Cat',
+        modified_by: 'Bob',
         content_hash: 'h',
       },
       localFilePath: null,
@@ -779,7 +779,7 @@ describe('digest and delivery', () => {
       settings: { ...settings, sharepoint: spConfig },
     });
     expect(preview.source).toBe('sharepoint');
-    expect(preview.content).toContain('Owner: Cat');
+    expect(preview.content).toContain('Owner: Bob');
     expect(preview.was_cloud_only).toBe(false);
 
     // LLM connection test validates config and reports latency on success

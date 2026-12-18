@@ -100,7 +100,7 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
       </URIObject>
     `;
 
-    // External tenant meeting (Microsoft)
+    // External tenant meeting (Partner)
     const externalXml = `
       <URIObject type="Video.2/CallRecording.1">
         <RecordingStatus status="Success" code="200" shortChunk="False" />
@@ -109,8 +109,8 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
         <RecordingStorage type="MeetingOrganizerOneDrive" userId="${extOid}" />
         <Identifiers><Id type="callId" value="call-ext" /></Identifiers>
         <RecordingContent contentTypes="Recording+Transcript" timestamp="2026-12-17T02:00:00Z" duration="2:00:00">
-          <item type="onedriveForBusinessVideo" uri="https://microsoftapc-my.sharepoint.com/:v:/g/personal/fiona_microsoft_com/IQEXT" driveId="b!ext" driveItemId="ITEM_EXT" />
-          <item type="onedriveForBusinessTranscript" uri="https://microsoftapc-my.sharepoint.com/personal/fiona_microsoft_com/_api/v2.1/drives/b!ext/items/ITEM_EXT/versions/current/media/transcripts/tr-ext/content" id="tr-ext" driveId="b!ext" driveItemId="ITEM_EXT" />
+          <item type="onedriveForBusinessVideo" uri="https://microsoft-my.sharepoint.com/:v:/g/personal/partner_example_com/IQEXT" driveId="b!ext" driveItemId="ITEM_EXT" />
+          <item type="onedriveForBusinessTranscript" uri="https://microsoft-my.sharepoint.com/personal/partner_example_com/_api/v2.1/drives/b!ext/items/ITEM_EXT/versions/current/media/transcripts/tr-ext/content" id="tr-ext" driveId="b!ext" driveItemId="ITEM_EXT" />
         </RecordingContent>
       </URIObject>
     `;
@@ -153,7 +153,7 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
               },
               {
                 key: extOid,
-                value: { mri: `8:orgid:${extOid}`, displayName: 'Fiona', email: 'fiona@microsoft.com' },
+                value: { mri: `8:orgid:${extOid}`, displayName: 'External Speaker', email: 'partner@example.com' },
                 fromBlob: false,
               },
             ],
@@ -405,8 +405,8 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
         has_local_transcript: false,
       });
 
-      const m1 = baseMeeting('M_WEEKLY_1', '[SJ] Pursuit AI - Weekly Meeting', 4);
-      const m2 = baseMeeting('M_WEEKLY_2', '[SJ] Pursuit AI - Weekly Meeting (1)', 28);
+      const m1 = baseMeeting('M_WEEKLY_1', '[Team] Project Alpha - Weekly Sync', 4);
+      const m2 = baseMeeting('M_WEEKLY_2', '[Team] Project Alpha - Weekly Sync (1)', 28);
       const mSolo = baseMeeting('M_SOLO', 'Architecture Review', 2);
 
       // Series key normalizes trailing "(1)" so recurring sessions share one series key
@@ -420,14 +420,14 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
 
       // Tag M_WEEKLY_1 with series inheritance enabled -> covers both M_WEEKLY_1 and M_WEEKLY_2
       const seriesResult = updateTeamsMeetingTags(stateDb, m1.id, {
-        tags: ['Pursuit AI', '周会纪要'],
+        tags: ['Project Alpha', '周会纪要'],
         apply_to_series: true,
       });
       expect(seriesResult.apply_to_series).toBe(true);
       expect(seriesResult.affected_count).toBe(2);
 
       // A future occurrence of the same weekly series automatically inherits the series tags
-      const m3 = baseMeeting('M_WEEKLY_3', '[SJ] Pursuit AI - Weekly Meeting', 1);
+      const m3 = baseMeeting('M_WEEKLY_3', '[Team] Project Alpha - Weekly Sync', 1);
       insert.run(m3.id, m3.timestamp_ms, JSON.stringify(m3), 101);
 
       // Tagging M_SOLO individually with a meeting-only Tag
@@ -444,7 +444,7 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
           content: `WEBVTT
 
 00:00:01.000 --> 00:00:08.000
-<v Alice>今天决定下周完成 Pursuit AI v2 里程碑发布，我来负责跟进验收清单。</v>
+<v Alice>今天决定下周完成 Project Alpha v2 里程碑发布，我来负责跟进验收清单。</v>
 `,
           format: 'vtt',
           source: 'import',
@@ -454,38 +454,38 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
 
       const listed = listStoredTeamsMeetings(stateDb, baseSettings);
       const listedM3 = listed.items.find((m) => m.id === 'M_WEEKLY_3')!;
-      expect(listedM3.tags).toEqual(['Pursuit AI', '周会纪要']);
+      expect(listedM3.tags).toEqual(['Project Alpha', '周会纪要']);
       expect(listedM3.series_count).toBe(3);
 
       // Tag Pulse includes meeting-only Tags and recent_meetings with local summary overview
       const pulse = computeTagPulse(stateDb, metaDb, { windowDays: 7, settings: baseSettings });
       expect(pulse.summary.window_meetings).toBe(4);
-      const pursuitCard = pulse.tags.find((t) => t.tag === 'Pursuit AI')!;
-      expect(pursuitCard.window_meetings).toBe(3);
-      expect(pursuitCard.recent_meetings?.[0]?.id).toBe('M_WEEKLY_3');
-      expect(pursuitCard.recent_meetings?.[0]?.has_local_transcript).toBe(true);
-      expect(pursuitCard.recent_meetings?.[0]?.summary_overview).toBeTruthy();
-      expect(pursuitCard.active_members).toContain('Alice');
+      const alphaCard = pulse.tags.find((t) => t.tag === 'Project Alpha')!;
+      expect(alphaCard.window_meetings).toBe(3);
+      expect(alphaCard.recent_meetings?.[0]?.id).toBe('M_WEEKLY_3');
+      expect(alphaCard.recent_meetings?.[0]?.has_local_transcript).toBe(true);
+      expect(alphaCard.recent_meetings?.[0]?.summary_overview).toBeTruthy();
+      expect(alphaCard.active_members).toContain('Alice');
       expect(pulse.tags.some((t) => t.tag === '架构评审')).toBe(true);
 
       // Tag Digest includes 关联会议与结论 with key decisions & action items
       const digest = generateTagDigest(
         stateDb,
         metaDb,
-        { window_days: 7, tags: ['Pursuit AI'], include_meetings: true },
+        { window_days: 7, tags: ['Project Alpha'], include_meetings: true },
         baseSettings,
       );
       expect(digest.stats.meetings_covered).toBe(3);
       expect(digest.stats.contributors).toBe(1);
       expect(digest.markdown).toContain('### 关联会议与结论');
-      expect(digest.markdown).toContain('Pursuit AI - Weekly Meeting');
+      expect(digest.markdown).toContain('Project Alpha - Weekly Sync');
       expect(digest.markdown).toContain('关键决策');
 
       // Respects include_meetings: false
       const digestNoMeetings = generateTagDigest(
         stateDb,
         metaDb,
-        { window_days: 7, tags: ['Pursuit AI'], include_meetings: false },
+        { window_days: 7, tags: ['Project Alpha'], include_meetings: false },
         baseSettings,
       );
       expect(digestNoMeetings.stats.meetings_covered).toBeUndefined();
