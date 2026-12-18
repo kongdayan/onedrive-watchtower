@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, CheckCheck, X } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCheck, Sparkles, X } from 'lucide-react';
 import type { UpdateEvent } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import type { RootState } from '@/store';
@@ -33,6 +33,25 @@ function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () =
       <p className="truncate text-muted-foreground">
         {e.modified_by || '未知修改人'} · {formatBytes(e.size)} · {formatTimeShort(e.synced_at)}
       </p>
+      {e.diff_summary && (
+        <div className="space-y-1 rounded-lg border border-violet-500/20 bg-violet-500/[0.05] px-2.5 py-2 text-[11px] leading-relaxed">
+          <div className="flex items-start gap-1.5 text-foreground">
+            <Sparkles className="mt-0.5 size-3 shrink-0 text-violet-500" />
+            <span className="line-clamp-3">
+              <b className="mr-1 text-violet-700 dark:text-violet-300">
+                {e.diff_mode === 'llm' ? 'AI 结论' : '改动摘要'}
+              </b>
+              {e.diff_summary}
+            </span>
+          </div>
+          {e.diff_risk && (
+            <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+              <span className="line-clamp-2">{e.diff_risk}</span>
+            </div>
+          )}
+        </div>
+      )}
       {!e.tombstoned && (
         <div className="flex flex-wrap gap-2" onClick={onInteract}>
           <Jump id={e.item_id} />

@@ -9,6 +9,7 @@ import { api } from '@/api/client';
 import type {
   DriveSourceSyncStatus,
   RootsResponse,
+  SseEventEnrichedPayload,
   UpdateEvent,
   WatcherStatus,
   PerfMetrics,
@@ -154,6 +155,23 @@ const appSlice = createSlice({
     dismiss(s, a: PayloadAction<string>) {
       s.toasts = s.toasts.filter((t) => t.id !== a.payload);
     },
+    enrichAlertEvent(s, a: PayloadAction<SseEventEnrichedPayload>) {
+      const { event_id, diff_summary, diff_risk, diff_mode } = a.payload;
+      for (const e of s.alerts) {
+        if (e.id === event_id) {
+          e.diff_summary = diff_summary;
+          e.diff_risk = diff_risk || undefined;
+          e.diff_mode = diff_mode;
+        }
+      }
+      for (const t of s.toasts) {
+        if (t.alert && t.alert.id === event_id) {
+          t.alert.diff_summary = diff_summary;
+          t.alert.diff_risk = diff_risk || undefined;
+          t.alert.diff_mode = diff_mode;
+        }
+      }
+    },
   },
   extraReducers: (b) => {
     b.addCase(fetchRoots.fulfilled, (s, { payload: p }) => {
@@ -205,5 +223,6 @@ export const {
   toast,
   notify,
   dismiss,
+  enrichAlertEvent,
 } = appSlice.actions;
 export default appSlice.reducer;

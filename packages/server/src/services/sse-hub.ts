@@ -2,6 +2,7 @@ import type { ServerResponse } from 'node:http';
 import type {
   PerfMetrics,
   ScopeSummary,
+  SseEventEnrichedPayload,
   SseUpdatePayload,
   WatcherStatus,
 } from '@watchtower/shared';
@@ -22,6 +23,7 @@ export function offlineStatus(): WatcherStatus {
 interface Events {
   watcher_status: WatcherStatus;
   update: SseUpdatePayload;
+  event_enriched: SseEventEnrichedPayload;
   watchlist_changed: { watch_count?: number; item_id?: number; changed_at?: number };
   unread_changed: { unread_watched: number };
   snapshot_rebuilt: { total_nodes: number; duration_ms: number; scopes: ScopeSummary[] };

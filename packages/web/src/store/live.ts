@@ -1,5 +1,9 @@
 import { api } from '@/api/client';
-import type { SseUpdatePayload, WatcherStatus } from '@watchtower/shared';
+import type {
+  SseEventEnrichedPayload,
+  SseUpdatePayload,
+  WatcherStatus,
+} from '@watchtower/shared';
 import { store } from './index';
 import {
   fetchRoots,
@@ -7,6 +11,7 @@ import {
   setWatcher,
   setUnread,
   notify,
+  enrichAlertEvent,
   setPerf,
   fetchAlerts,
 } from './appSlice';
@@ -14,7 +19,12 @@ import { fetchWatchlist } from './watchlistSlice';
 import { fetchSettings } from './settingsSlice';
 import { fetchTeamsMeetings } from './teamsSlice';
 import { fetchTagPulse, fetchTeamMatrix } from './pulseSlice';
-import { fetchUpdateFilters, fetchUpdatesInitial, prependLiveEvents } from './updatesSlice';
+import {
+  enrichUpdateEvent,
+  fetchUpdateFilters,
+  fetchUpdatesInitial,
+  prependLiveEvents,
+} from './updatesSlice';
 import { refreshColumns, resetFinder } from './finderSlice';
 export function connect() {
   const d = store.dispatch;
@@ -96,6 +106,10 @@ export function connect() {
         timer = undefined;
         analytics();
       }, 800);
+  });
+  listen<SseEventEnrichedPayload>('event_enriched', (p) => {
+    d(enrichAlertEvent(p));
+    d(enrichUpdateEvent(p));
   });
   listen('watchlist_changed', () => {
     d(fetchWatchlist());

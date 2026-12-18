@@ -142,6 +142,9 @@ export function initStateDb(file: string) {
       );
     `);
       addMissing(db, 'watchlist', 'silent_days', 'INTEGER NOT NULL DEFAULT 7');
+      addMissing(db, 'update_events', 'diff_summary', "TEXT NOT NULL DEFAULT ''");
+      addMissing(db, 'update_events', 'diff_risk', "TEXT NOT NULL DEFAULT ''");
+      addMissing(db, 'update_events', 'diff_mode', "TEXT NOT NULL DEFAULT ''");
     }),
   );
 }

@@ -49,6 +49,15 @@ const event = { ...file, id: 100, is_watched: true, matched_watches: [{ ...watch
 const responses: Record<string, unknown> = {
   '/api/roots': { scopes: [scope], meta: {}, unread_watched: 0, watcher: { online: true } },
   '/api/settings': settings,
+  '/api/automation/status': {
+    last_digest_run_at: null,
+    last_digest_date_key: '',
+    last_digest_ok: null,
+    last_digest_message: '',
+    auto_diff_queue_size: 0,
+    auto_diff_completed: 2,
+    auto_diff_failed: 0,
+  },
   '/api/settings/discover': {
     sources: [
       {
@@ -373,7 +382,20 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
           data: JSON.stringify({ events: [e], watched_alerts: [e], unread_watched: 1 }),
         }),
       );
+      stream.dispatchEvent(
+        new MessageEvent('event_enriched', {
+          data: JSON.stringify({
+            event_id: 101,
+            item_id: 5,
+            diff_summary: '新增 Q1 预算评审结论并将发布顺延一周',
+            diff_risk: '交付日期顺延 7 天',
+            diff_mode: 'llm',
+          }),
+        }),
+      );
     });
+    expect(el.textContent).toContain('新增 Q1 预算评审结论并将发布顺延一周');
+    expect(el.textContent).toContain('交付日期顺延 7 天');
     expect(store.getState().updates.items).toHaveLength(2);
     expect(el.textContent).toContain('验收');
     await click('tbody button', 'report.md');
@@ -434,6 +456,7 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     // Settings must never use <form> or type="password" so Chrome won't prompt to save passwords
     expect(document.querySelector('form')).toBeNull();
     expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(el.textContent).toContain('自动化智能与定时推送');
     await click('main button', '测试通知');
     expect(bodies.get('/api/updates/push')).toMatchObject({
       source: 'simulate',

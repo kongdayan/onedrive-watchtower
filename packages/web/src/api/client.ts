@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AutomationStatus,
   BrowsePathResponse,
   ChildrenResponse,
   CloudVersionsResponse,
@@ -173,6 +174,16 @@ export const api = {
       title,
       markdown,
     }),
+  automationStatus: () => request<AutomationStatus>('automation/status'),
+  runDigestNow: () =>
+    request<{
+      ok: boolean;
+      status?: number;
+      message: string;
+      title?: string;
+      stats?: DigestResponse['stats'];
+      automation_status?: AutomationStatus;
+    }>('automation/run-digest-now', 'POST', {}),
   settings: () => request<AppSettings>('settings'),
   updateSettings: (body: Partial<AppSettings>) => request<AppSettings>('settings', 'PUT', body),
   testSharePoint: (body: { siteUrl?: string; sharepoint?: Partial<SharePointAuthConfig> }) =>

@@ -720,7 +720,15 @@ export function queryUpdateFilterOptions(state: Db, meta: Db): UpdateFilterOptio
 }
 type LiveRow = Omit<
   UpdateEvent,
-  'actions' | 'matched_watches' | 'is_read' | 'is_watched' | 'materialized' | 'is_folder'
+  | 'actions'
+  | 'matched_watches'
+  | 'is_read'
+  | 'is_watched'
+  | 'materialized'
+  | 'is_folder'
+  | 'diff_summary'
+  | 'diff_risk'
+  | 'diff_mode'
 > & {
   event_key: string;
   actions_json: string;
@@ -729,6 +737,9 @@ type LiveRow = Omit<
   is_watched: number;
   materialized: number;
   is_folder: number;
+  diff_summary?: string;
+  diff_risk?: string;
+  diff_mode?: string;
 };
 export function liveEvent({
   event_key: _key,
@@ -738,6 +749,9 @@ export function liveEvent({
   is_watched,
   materialized,
   is_folder,
+  diff_summary,
+  diff_risk,
+  diff_mode,
   ...row
 }: LiveRow): UpdateEvent {
   return {
@@ -748,6 +762,9 @@ export function liveEvent({
     is_watched: !!is_watched,
     materialized: !!materialized,
     is_folder: !!is_folder,
+    ...(diff_summary ? { diff_summary } : {}),
+    ...(diff_risk ? { diff_risk } : {}),
+    ...(diff_mode === 'llm' || diff_mode === 'heuristic' ? { diff_mode } : {}),
   };
 }
 interface UpdatesOptions {

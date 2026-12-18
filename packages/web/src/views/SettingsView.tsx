@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Cloud,
   ExternalLink,
   Eye,
@@ -11,6 +12,7 @@ import {
   Folder,
   FolderOpen,
   LoaderCircle,
+  Play,
   Plus,
   RefreshCw,
   Save,
@@ -20,14 +22,18 @@ import {
   Trash2,
   Video,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AppSettings,
+  AutomationConfig,
+  AutomationStatus,
   DriveSourceConfig,
   DriveSourceSyncStatus,
   DiscoveredDriveSource,
   SharePointAuthConfig,
   TeamsConfig,
+  TeamsMeetingRecord,
 } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
@@ -41,13 +47,35 @@ import {
 import { scanTeamsMeetings } from '@/store/teamsSlice';
 import { fetchRoots, toast } from '@/store/appSlice';
 import { resetFinder } from '@/store/finderSlice';
-import { Choice, Toggle, Empty, TestPush } from '@/components/Common';
+import { Choice, Toggle, Empty, Segments, TestPush } from '@/components/Common';
 import { PathPickerDialog } from '@/components/PathPickerDialog';
+import { collectTagSuggestions } from '@/lib/tags';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Textarea } from '@/components/ui/input';
 import { cn, formatBytes, formatCount, formatTimeShort } from '@/lib/utils';
+
+const EMPTY_MEETINGS: TeamsMeetingRecord[] = [];
+const DEFAULT_AUTOMATION: AutomationConfig = {
+  autoPreDiffEnabled: true,
+  autoPreDiffMaxMb: 10,
+  instantWebhookAlert: false,
+  digestScheduleEnabled: false,
+  digestScheduleTime: '09:00',
+  digestScheduleDays: [1, 2, 3, 4, 5],
+  digestWindowDays: 1,
+  digestTags: [],
+};
+const WEEKDAY_OPTIONS: ReadonlyArray<[number, string]> = [
+  [1, '周一'],
+  [2, '周二'],
+  [3, '周三'],
+  [4, '周四'],
+  [5, '周五'],
+  [6, '周六'],
+  [0, '周日'],
+];
 
 const adapters: [DriveSourceConfig['adapter'], string][] = [
   ['macos-onedrive-dbfs', 'macOS OneDrive DBFS'],
@@ -616,6 +644,8 @@ export function SettingsView() {
   } = useAppSelector((s) => s.settings);
   const { scopes, perf, watcher, sseConnected, sourceStatuses } = useAppSelector((s) => s.app);
   const { data: teamsData, scanning: teamsScanning } = useAppSelector((s) => s.teams);
+  const watches = useAppSelector((s) => s.watchlist.items);
+  const teamsItems = useAppSelector((s) => s.teams.data?.items ?? EMPTY_MEETINGS);
   const [draft, set] = useState<AppSettings>();
   const [spTesting, setSpTesting] = useState(false);
   const [spTestResult, setSpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -624,7 +654,36 @@ export function SettingsView() {
   const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [whTesting, setWhTesting] = useState(false);
   const [whTestResult, setWhTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [autoStatus, setAutoStatus] = useState<AutomationStatus | null>(null);
+  const [runningDigestNow, setRunningDigestNow] = useState(false);
+  const [digestRunResult, setDigestRunResult] = useState<{ ok: boolean; message: string } | null>(
+    null,
+  );
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
+
+  const availableTags = useMemo(
+    () =>
+      collectTagSuggestions([
+        ...watches,
+        ...teamsItems.map((m) => ({ tags: m.tags ?? [] })),
+      ]).map((s) => s.tag),
+    [watches, teamsItems],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .automationStatus()
+      .then((res) => {
+        if (active) setAutoStatus(res);
+      })
+      .catch(() => {
+        /* Ignore when optional endpoint is unavailable in isolated tests. */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const config = draft ?? settings;
   if (!config)
@@ -644,8 +703,16 @@ export function SettingsView() {
     enabled: true,
     indexedDbPath: '',
   };
+  const automation: AutomationConfig = {
+    ...DEFAULT_AUTOMATION,
+    ...config.automation,
+    digestScheduleDays: config.automation?.digestScheduleDays ?? DEFAULT_AUTOMATION.digestScheduleDays,
+    digestTags: config.automation?.digestTags ?? [],
+  };
   const spSites = scopes.filter((s) => s.web_url && s.web_url.startsWith('https://'));
   const patch = (v: Partial<AppSettings>) => set({ ...config, ...v });
+  const patchAutomation = (v: Partial<AutomationConfig>) =>
+    patch({ automation: { ...automation, ...v } });
 
   async function testSharePoint() {
     setSpTesting(true);
@@ -687,6 +754,41 @@ export function SettingsView() {
     } finally {
       setWhTesting(false);
     }
+  }
+
+  async function runDigestNow() {
+    if (draft) {
+      const ok = await handleSave(config);
+      if (!ok) return;
+    }
+    setRunningDigestNow(true);
+    setDigestRunResult(null);
+    try {
+      const res = await api.runDigestNow();
+      setDigestRunResult({ ok: res.ok, message: res.message });
+      if (res.automation_status) setAutoStatus(res.automation_status);
+      d(toast(res.ok ? `已推送定时简报：${res.title ?? '成功'}` : res.message));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setDigestRunResult({ ok: false, message: msg });
+      d(toast(msg));
+    } finally {
+      setRunningDigestNow(false);
+    }
+  }
+
+  function toggleScheduleDay(day: number) {
+    const next = automation.digestScheduleDays.includes(day)
+      ? automation.digestScheduleDays.filter((v) => v !== day)
+      : [...automation.digestScheduleDays, day].sort((a, b) => a - b);
+    patchAutomation({ digestScheduleDays: next });
+  }
+
+  function toggleDigestTag(tag: string) {
+    const next = automation.digestTags.includes(tag)
+      ? automation.digestTags.filter((v) => v !== tag)
+      : [...automation.digestTags, tag];
+    patchAutomation({ digestTags: next });
   }
 
   function apply({
@@ -1206,6 +1308,193 @@ export function SettingsView() {
             onChange={(url) => patch({ webhook: { ...webhook, url } })}
           />
           <TestResultBanner result={whTestResult} />
+        </Card>
+
+        <Card className="space-y-5 p-5">
+          <div className="heading">
+            <h3 className="line">
+              <Zap className="size-4 text-amber-500" />
+              自动化智能与定时推送
+            </h3>
+            <div className="line">
+              {automation.autoPreDiffEnabled && <Badge variant="purple">后台自动预 Diff</Badge>}
+              <Badge variant={automation.digestScheduleEnabled ? 'success' : 'secondary'}>
+                {automation.digestScheduleEnabled
+                  ? `定时 ${automation.digestScheduleTime}`
+                  : '定时未开启'}
+              </Badge>
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold">关注目录变动 · 后台自动预 Diff</span>
+              {autoStatus && (
+                <span className="text-[11px] text-muted-foreground">
+                  队列 {autoStatus.auto_diff_queue_size} · 已完成 {autoStatus.auto_diff_completed}
+                  {autoStatus.auto_diff_failed > 0 ? ` · 跳过/失败 ${autoStatus.auto_diff_failed}` : ''}
+                </span>
+              )}
+            </div>
+            <Toggle
+              label="关注目录有新变动时，后台自动计算 Diff 并在通知与更新流中直出 1 句话结论"
+              checked={automation.autoPreDiffEnabled}
+              onChange={(autoPreDiffEnabled) => patchAutomation({ autoPreDiffEnabled })}
+            />
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="flex items-center gap-2">
+                <span className="text-muted-foreground">自动预 Diff 文件上限</span>
+                <Input
+                  className="h-8 w-20"
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={automation.autoPreDiffMaxMb || ''}
+                  onChange={(e) =>
+                    patchAutomation({ autoPreDiffMaxMb: Math.max(1, Number(e.target.value) || 10) })
+                  }
+                />
+                <span className="text-muted-foreground">MB</span>
+              </label>
+              <span className="text-[11px] text-muted-foreground">
+                优先走 SharePoint 内存拉取（零本地下载），配合已启用的 LLM 直接输出三点业务结论。
+              </span>
+            </div>
+            <Toggle
+              label="预 Diff 产出结论后，立即推送单条变动速报到 Webhook（飞书 / Teams）"
+              checked={automation.instantWebhookAlert}
+              onChange={(instantWebhookAlert) => patchAutomation({ instantWebhookAlert })}
+            />
+            {automation.instantWebhookAlert && (!webhook.enabled || !webhook.url.trim()) && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                提示：需先在上方启用并填写 Webhook URL 才会实际发出实时速报。
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-3.5 rounded-lg border bg-muted/20 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold">
+                <Clock className="size-3.5 text-blue-500" />
+                每日 / 每周定时简报自动推送（覆盖文档变动 + Teams 会议结论）
+              </span>
+              {autoStatus?.last_digest_run_at && (
+                <span
+                  className={cn(
+                    'text-[11px]',
+                    autoStatus.last_digest_ok
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-300',
+                  )}
+                >
+                  上次推送 {formatTimeShort(autoStatus.last_digest_run_at)} ·{' '}
+                  {autoStatus.last_digest_message || (autoStatus.last_digest_ok ? '成功' : '失败')}
+                </span>
+              )}
+            </div>
+            <Toggle
+              label="开启定时自动汇总并推送到 Webhook（每天自动喂到飞书 / Teams）"
+              checked={automation.digestScheduleEnabled}
+              onChange={(digestScheduleEnabled) => patchAutomation({ digestScheduleEnabled })}
+            />
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="flex items-center gap-2">
+                <span className="text-muted-foreground">推送时间</span>
+                <Input
+                  type="time"
+                  className="h-8 w-32"
+                  value={automation.digestScheduleTime}
+                  onChange={(e) => patchAutomation({ digestScheduleTime: e.target.value })}
+                />
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground">统计窗口</span>
+                <Segments
+                  value={String(automation.digestWindowDays)}
+                  options={[
+                    ['1', '近 1 天（日报）'],
+                    ['7', '近 7 天（周报）'],
+                  ]}
+                  onChange={(v) => patchAutomation({ digestWindowDays: v === '7' ? 7 : 1 })}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5 text-xs">
+              <span className="text-muted-foreground">推送工作日</span>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAY_OPTIONS.map(([day, label]) => {
+                  const active = automation.digestScheduleDays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleScheduleDay(day)}
+                      className={cn(
+                        'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                        active
+                          ? 'border-primary/40 bg-primary/12 text-primary'
+                          : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {availableTags.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <span className="text-muted-foreground">
+                  推送范围 Tag（不选则涵盖全部已关注目录与会议 Tag）
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableTags.map((tag) => {
+                    const active = automation.digestTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleDigestTag(tag)}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                          active
+                            ? 'border-primary/40 bg-primary/12 font-medium text-primary'
+                            : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                        )}
+                      >
+                        {active && <Check className="size-3" />}
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={runningDigestNow || !webhook.enabled || !webhook.url.trim()}
+                onClick={() => void runDigestNow()}
+              >
+                {runningDigestNow ? (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                ) : (
+                  <Play className="size-3.5" />
+                )}
+                {runningDigestNow ? '正在汇总并推送…' : '立即试跑定时推送'}
+              </Button>
+              {(!webhook.enabled || !webhook.url.trim()) && (
+                <span className="text-[11px] text-muted-foreground">
+                  先在上方配置并启用 Webhook 即可一键试跑
+                </span>
+              )}
+            </div>
+            <TestResultBanner result={digestRunResult} />
+          </div>
         </Card>
 
         <Card className="space-y-4 p-5">

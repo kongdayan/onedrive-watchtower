@@ -99,6 +99,35 @@ export interface TeamsConfig {
   indexedDbPath: string;
 }
 
+export interface AutomationConfig {
+  /** Automatically run background pre-diff on watched file changes */
+  autoPreDiffEnabled: boolean;
+  /** Max file size in MB for background auto pre-diff */
+  autoPreDiffMaxMb: number;
+  /** Send an instant 1-card Webhook push when auto pre-diff finishes */
+  instantWebhookAlert: boolean;
+  /** Enable scheduled daily/weekly Tag Digest webhook push */
+  digestScheduleEnabled: boolean;
+  /** Local wall-clock HH:MM (e.g. "09:00") */
+  digestScheduleTime: string;
+  /** Weekdays to run (0=Sun .. 6=Sat) */
+  digestScheduleDays: number[];
+  /** Lookback window in days for scheduled digest (1 or 7) */
+  digestWindowDays: number;
+  /** Optional Tag filter; empty = all Tags */
+  digestTags: string[];
+}
+
+export interface AutomationStatus {
+  last_digest_run_at: number | null;
+  last_digest_date_key: string;
+  last_digest_ok: boolean | null;
+  last_digest_message: string;
+  auto_diff_queue_size: number;
+  auto_diff_completed: number;
+  auto_diff_failed: number;
+}
+
 export interface AppSettings {
   driveSources: DriveSourceConfig[];
   defaultSilentDays: number;
@@ -110,6 +139,7 @@ export interface AppSettings {
   webhook: WebhookConfig;
   sharepoint?: SharePointAuthConfig;
   teams?: TeamsConfig;
+  automation?: AutomationConfig;
 }
 
 export interface ScopeSummary {
@@ -244,6 +274,9 @@ export interface UpdateEvent {
   is_read: boolean;
   source: string;
   received_at: number;
+  diff_summary?: string;
+  diff_risk?: string;
+  diff_mode?: 'llm' | 'heuristic';
 }
 
 export interface WatcherStatus {
@@ -623,6 +656,14 @@ export interface SseUpdatePayload {
   affected_parent_ids: number[];
   deleted_ids: number[];
   pushed_at: number;
+}
+
+export interface SseEventEnrichedPayload {
+  event_id: number;
+  item_id: number;
+  diff_summary: string;
+  diff_risk: string;
+  diff_mode: 'llm' | 'heuristic';
 }
 
 export type TeamsStorageBucket =

@@ -2,6 +2,7 @@ import { createAsyncThunk, createSlice, isAnyOf, type PayloadAction } from '@red
 import {
   getPrimaryAction,
   UNTAGGED_LABEL,
+  type SseEventEnrichedPayload,
   type UpdateEvent,
   type UpdateFilterOptionsResponse,
 } from '@watchtower/shared';
@@ -95,6 +96,16 @@ const updatesSlice = createSlice({
       s.items = [...events, ...retained];
       s.liveCount += events.length;
     },
+    enrichUpdateEvent(s, a: PayloadAction<SseEventEnrichedPayload>) {
+      const { event_id, diff_summary, diff_risk, diff_mode } = a.payload;
+      for (const item of s.items) {
+        if (item.id === event_id) {
+          item.diff_summary = diff_summary;
+          item.diff_risk = diff_risk || undefined;
+          item.diff_mode = diff_mode;
+        }
+      }
+    },
   },
   extraReducers: (b) => {
     b.addCase(fetchUpdatesInitial.pending, (s, a) => {
@@ -149,5 +160,5 @@ const updatesSlice = createSlice({
       });
   },
 });
-export const { setFilters, prependLiveEvents } = updatesSlice.actions;
+export const { setFilters, prependLiveEvents, enrichUpdateEvent } = updatesSlice.actions;
 export default updatesSlice.reducer;

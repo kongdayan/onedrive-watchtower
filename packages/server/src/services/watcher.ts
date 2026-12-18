@@ -7,6 +7,7 @@ import { getAdapter, type DriveAdapter } from '../adapters/index.js';
 import { pruneStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import { getScopesAndMeta, lineage } from '../db/queries.js';
 import { loadSettings } from './settings.js';
+import type { AutoIntelligenceService } from './automation.js';
 import type { SseHub } from './sse-hub.js';
 import { discoverLocalTeamsIndexedDbPath } from './teams-idb.js';
 import { scanAndStoreTeamsMeetings } from './teams-meetings.js';
@@ -96,6 +97,7 @@ export class LiveWatcherService {
     private readonly stateDbPath: string,
     private readonly metaDbPath: string,
     private readonly hub: SseHub,
+    private readonly autoIntel?: AutoIntelligenceService,
   ) {
     this.cursorFile = path.join(path.dirname(stateDbPath), '.watcher_cursor.json');
   }
@@ -151,6 +153,7 @@ export class LiveWatcherService {
       /* Best-effort startup retention pruning. */
     }
     this.startTeamsWatch(settings, generation);
+    this.autoIntel?.startScheduler();
     this.pruneTimer = setInterval(
       () => {
         if (generation !== this.generation) return;
@@ -173,6 +176,7 @@ export class LiveWatcherService {
     this.teamsStamp = null;
     if (this.pruneTimer) clearInterval(this.pruneTimer);
     this.pruneTimer = undefined;
+    this.autoIntel?.stop();
     this.hub.updateWatcherStatus({
       connected: false,
       online: false,
@@ -222,14 +226,18 @@ export class LiveWatcherService {
             ? { events: [], maxAnchor: await task.adapter.getLatestCursor(source) }
             : await task.adapter.pollChanges(source, task.cursor, { metaDbPath: this.metaDbPath });
         if (generation !== this.generation) return;
-        if (events.length)
-          ingestPushEvents(this.stateDbPath, this.metaDbPath, this.hub, {
+        if (events.length) {
+          const pushed = ingestPushEvents(this.stateDbPath, this.metaDbPath, this.hub, {
             source: source.adapter,
             sourceId: source.id,
             events,
             anchor: maxAnchor,
             pid: process.pid,
           });
+          if (pushed.watched_alerts.length) {
+            this.autoIntel?.enqueueWatchedEvents(pushed.watched_alerts);
+          }
+        }
         if (
           source.adapter !== 'generic-filesystem' ||
           events.length ||

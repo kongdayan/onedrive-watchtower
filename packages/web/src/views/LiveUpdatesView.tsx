@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Zap, CheckCheck, Star } from 'lucide-react';
+import { AlertTriangle, Zap, CheckCheck, Sparkles, Star } from 'lucide-react';
 import { UNTAGGED_LABEL } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
@@ -230,6 +230,26 @@ export function LiveUpdatesView() {
                     <p className="sub mt-1 truncate" title={e.path}>
                       {e.path}
                     </p>
+                    {e.diff_summary && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          title={e.diff_summary}
+                          className="inline-flex max-w-full items-center gap-1 rounded-md border border-violet-500/20 bg-violet-500/[0.06] px-2 py-0.5 text-foreground/90"
+                        >
+                          <Sparkles className="size-3 shrink-0 text-violet-500" />
+                          <span className="truncate">{e.diff_summary}</span>
+                        </span>
+                        {e.diff_risk && (
+                          <span
+                            title={e.diff_risk}
+                            className="inline-flex max-w-full items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-amber-800 dark:text-amber-300"
+                          >
+                            <AlertTriangle className="size-3 shrink-0" />
+                            <span className="truncate">{e.diff_risk}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="truncate" title={e.modified_by}>
                     {e.modified_by || '—'}

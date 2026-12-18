@@ -37,6 +37,11 @@ import {
 } from '../db/queries.js';
 import { computeTagPulse, computeTeamFocusMatrix } from '../services/analytics.js';
 import {
+  loadDigestScheduleState,
+  runScheduledDigestNow,
+  type AutoIntelligenceService,
+} from '../services/automation.js';
+import {
   analyzeDocumentDiff,
   analyzeSharePointVersionDiff,
   compareTwoDocuments,
@@ -75,6 +80,7 @@ export interface ApiContext {
   metaDbPath: string;
   hub: SseHub;
   watcher?: LiveWatcherService;
+  autoIntel?: AutoIntelligenceService;
 }
 
 function intParam(raw: unknown, fallback: number, min: number, max: number): number {
@@ -401,13 +407,17 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (!Array.isArray(events)) {
       return reply.code(400).send({ message: 'events 必须是数组' });
     }
+    const source = stringParam(req.body?.source) || 'push';
     const result = ingestPushEvents(stateDbPath, metaDbPath, hub, {
-      source: stringParam(req.body?.source) || 'push',
+      source,
       sourceId: stringParam(req.body?.sourceId) || undefined,
       anchor: typeof req.body?.anchor === 'number' ? req.body.anchor : undefined,
       pid: typeof req.body?.pid === 'number' ? req.body.pid : undefined,
       events,
     });
+    if (source !== 'simulate' && ctx.watcher && result.watched_alerts.length) {
+      ctx.autoIntel?.enqueueWatchedEvents(result.watched_alerts);
+    }
     return {
       ...result,
       watched_matches: result.watched,
@@ -877,6 +887,31 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       return sendDigestWebhook(settings.webhook, title, markdown);
     },
   );
+
+  const readAutomationStatus = () =>
+    withStateDb(
+      stateDbPath,
+      (db) =>
+        ctx.autoIntel
+          ? ctx.autoIntel.getStatus(db)
+          : {
+              ...loadDigestScheduleState(db),
+              auto_diff_queue_size: 0,
+              auto_diff_completed: 0,
+              auto_diff_failed: 0,
+            },
+      true,
+    );
+
+  app.get('/api/automation/status', () => readAutomationStatus());
+
+  app.post('/api/automation/run-digest-now', async () => {
+    const result = await runScheduledDigestNow(stateDbPath, metaDbPath);
+    return {
+      ...result,
+      automation_status: readAutomationStatus(),
+    };
+  });
 
   app.get('/api/settings', () => withStateDb(stateDbPath, loadSettings, true));
 

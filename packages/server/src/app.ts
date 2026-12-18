@@ -7,6 +7,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { ensureMetaSchema, initStateDb, resolveDataDir, withMetaDb, withStateDb } from './db/database.js';
 import { getScopesAndMeta } from './db/queries.js';
 import { registerApiRoutes } from './routes/api.js';
+import { AutoIntelligenceService } from './services/automation.js';
 import { SseHub } from './services/sse-hub.js';
 import { LiveWatcherService } from './services/watcher.js';
 
@@ -25,6 +26,7 @@ export interface WatchtowerApp {
   app: FastifyInstance;
   hub: SseHub;
   watcher?: LiveWatcherService;
+  autoIntel: AutoIntelligenceService;
   dataDir: string;
   metaDbPath: string;
   stateDbPath: string;
@@ -55,9 +57,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
   );
   hub.setIndexedNodes(initialNodes);
 
+  const autoIntel = new AutoIntelligenceService(stateDbPath, metaDbPath, hub);
   const watcher =
     options.enableWatcher !== false
-      ? new LiveWatcherService(stateDbPath, metaDbPath, hub)
+      ? new LiveWatcherService(stateDbPath, metaDbPath, hub, autoIntel)
       : undefined;
 
   const app = Fastify({ logger: options.logger ?? false });
@@ -78,7 +81,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     done();
   });
 
-  registerApiRoutes(app, { stateDbPath, metaDbPath, hub, watcher });
+  registerApiRoutes(app, { stateDbPath, metaDbPath, hub, watcher, autoIntel });
 
   const resolvedStaticDir =
     options.staticDir === null
@@ -113,6 +116,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     app,
     hub,
     watcher,
+    autoIntel,
     dataDir,
     metaDbPath,
     stateDbPath,
@@ -121,6 +125,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     },
     async close() {
       watcher?.stop();
+      autoIntel.stop();
       await app.close();
     },
   };

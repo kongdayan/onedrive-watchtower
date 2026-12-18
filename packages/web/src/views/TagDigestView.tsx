@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   Download,
   LoaderCircle,
@@ -148,7 +149,24 @@ export function TagDigestView() {
 
   return (
     <div className="page">
-      <h2>按 Tag 生成周报 / 晨会简报</h2>
+      <div className="heading">
+        <h2>按 Tag 生成周报 / 晨会简报</h2>
+        <button
+          type="button"
+          onClick={() => d(setActiveView('settings'))}
+          className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+        >
+          <Clock className="size-3.5 text-blue-500" />
+          {settings?.automation?.digestScheduleEnabled ? (
+            <span>
+              定时推送已开启 · {settings.automation.digestScheduleTime}（近{' '}
+              {settings.automation.digestWindowDays} 天）
+            </span>
+          ) : (
+            <span>配置每日定时自动推送 →</span>
+          )}
+        </button>
+      </div>
       <div className="grid items-start gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
         <Card className="space-y-5 p-5">
           <Segments

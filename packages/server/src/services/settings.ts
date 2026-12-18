@@ -1,7 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { AppSettings } from '@watchtower/shared';
+import type { AppSettings, AutomationConfig } from '@watchtower/shared';
 import { discoverLocalDriveSources } from '../adapters/discovery.js';
 import { now } from '../db/database.js';
+
+export const DEFAULT_AUTOMATION: AutomationConfig = {
+  autoPreDiffEnabled: true,
+  autoPreDiffMaxMb: 10,
+  instantWebhookAlert: false,
+  digestScheduleEnabled: false,
+  digestScheduleTime: '09:00',
+  digestScheduleDays: [1, 2, 3, 4, 5],
+  digestWindowDays: 1,
+  digestTags: [],
+};
 
 function base(): AppSettings {
   return {
@@ -15,6 +26,7 @@ function base(): AppSettings {
     webhook: { enabled: false, url: '', provider: 'generic' },
     sharepoint: { enabled: false, authMode: 'cookie', credential: '' },
     teams: { enabled: true, indexedDbPath: '' },
+    automation: { ...DEFAULT_AUTOMATION, digestScheduleDays: [...DEFAULT_AUTOMATION.digestScheduleDays], digestTags: [] },
   };
 }
 export function getDefaultSettings(): AppSettings {
@@ -40,11 +52,14 @@ export function getDefaultSettings(): AppSettings {
     ),
   };
 }
-type SettingsPatch = Partial<Omit<AppSettings, 'llm' | 'webhook' | 'sharepoint' | 'teams'>> & {
+type SettingsPatch = Partial<
+  Omit<AppSettings, 'llm' | 'webhook' | 'sharepoint' | 'teams' | 'automation'>
+> & {
   llm?: Partial<AppSettings['llm']>;
   webhook?: Partial<AppSettings['webhook']>;
   sharepoint?: Partial<NonNullable<AppSettings['sharepoint']>>;
   teams?: Partial<NonNullable<AppSettings['teams']>>;
+  automation?: Partial<AutomationConfig>;
 };
 function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
   return {
@@ -64,6 +79,21 @@ function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
       indexedDbPath: '',
       ...current.teams,
       ...patch.teams,
+    },
+    automation: {
+      ...DEFAULT_AUTOMATION,
+      ...current.automation,
+      ...patch.automation,
+      digestScheduleDays: Array.isArray(patch.automation?.digestScheduleDays)
+        ? patch.automation.digestScheduleDays
+        : Array.isArray(current.automation?.digestScheduleDays)
+          ? current.automation.digestScheduleDays
+          : [...DEFAULT_AUTOMATION.digestScheduleDays],
+      digestTags: Array.isArray(patch.automation?.digestTags)
+        ? patch.automation.digestTags
+        : Array.isArray(current.automation?.digestTags)
+          ? current.automation.digestTags
+          : [],
     },
   };
 }
