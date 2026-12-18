@@ -11,12 +11,15 @@ import {
   CalendarDays,
   FolderPlus,
   Folder,
+  Video,
+  Sparkles,
 } from 'lucide-react';
 import type { TagPulseCard as Pulse } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchTagPulse, setHotspotScope, setWindowDays } from '@/store/pulseSlice';
 import { defaultFilters, setFilters } from '@/store/updatesSlice';
 import { setTagFilter } from '@/store/watchlistSlice';
+import { openTeamsMeeting } from '@/store/teamsSlice';
 import { setActiveView, openDiff, openWatch } from '@/store/appSlice';
 import { Action, Diff, Empty, Jump, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
@@ -52,6 +55,9 @@ function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
             <span className="truncate">{t.tag}</span>
           </button>
           <div className="flex shrink-0 items-center gap-1.5">
+            {(t.window_meetings ?? 0) > 0 && (
+              <Badge variant="purple">{formatCount(t.window_meetings)} 场会议</Badge>
+            )}
             {t.is_silent && <Badge variant="warning">静默 {t.days_since_last_change} 天</Badge>}
             <Badge variant="outline">今日 {formatCount(t.today_changes)}</Badge>
           </div>
@@ -123,18 +129,55 @@ function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
             <span className="sub max-w-24 truncate">{f.modified_by}</span>
           </button>
         ))}
-        {!t.recent_files.length && <p className="sub py-2">近 {days} 天暂无新动态</p>}
+        {(t.recent_meetings?.length ?? 0) > 0 && (
+          <div className={cn(t.recent_files.length > 0 && 'mt-1.5 border-t border-dashed pt-1.5')}>
+            {t.recent_meetings!.slice(0, 3).map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                onClick={() => d(openTeamsMeeting(m.id))}
+                title={m.summary_overview || `${m.title} · ${m.organizer}`}
+                className="flex w-full items-start gap-2 rounded-md py-1.5 text-left hover:bg-muted"
+              >
+                <Video className="mt-0.5 size-3.5 shrink-0 text-violet-500" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate font-medium">{m.title}</span>
+                    {m.has_local_transcript && (
+                      <Sparkles className="size-3 shrink-0 text-violet-500" />
+                    )}
+                  </div>
+                  {m.summary_overview && (
+                    <p className="sub mt-0.5 line-clamp-1">{m.summary_overview}</p>
+                  )}
+                </div>
+                <span className="sub shrink-0">
+                  {m.timestamp_ms ? formatTimeShort(m.timestamp_ms / 1000) : ''}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {!t.recent_files.length && !(t.recent_meetings?.length ?? 0) && (
+          <p className="sub py-2">近 {days} 天暂无新动态</p>
+        )}
       </div>
       <Button
         className="justify-between rounded-t-none border-t px-4 text-muted-foreground"
         size="sm"
         variant="ghost"
         onClick={() => {
-          d(setFilters({ ...defaultFilters, tag: t.tag }));
-          d(setActiveView('updates'));
+          if (t.watch_count === 0 && (t.window_meetings ?? 0) > 0) {
+            d(setActiveView('teams'));
+          } else {
+            d(setFilters({ ...defaultFilters, tag: t.tag }));
+            d(setActiveView('updates'));
+          }
         }}
       >
-        查看该 Tag 全部动态
+        {t.watch_count === 0 && (t.window_meetings ?? 0) > 0
+          ? '查看该 Tag 关联会议'
+          : '查看该 Tag 全部动态'}
         <ArrowRight />
       </Button>
     </Card>
@@ -166,7 +209,9 @@ export function TagPulseView() {
           <h2>Tag 业务脉搏</h2>
           {data && (
             <p className="sub mt-1">
-              关注 {s?.total_watched_items} 个项目 · 更新于 {formatTimeShort(data.generated_at)}
+              关注 {s?.total_watched_items} 个项目
+              {(s?.window_meetings ?? 0) > 0 ? ` · ${s?.window_meetings} 场关联会议` : ''} · 更新于{' '}
+              {formatTimeShort(data.generated_at)}
             </p>
           )}
         </div>
@@ -211,7 +256,7 @@ export function TagPulseView() {
               </div>
             ))}
           </Card>
-          {!s?.total_watched_items ? (
+          {!s?.total_watched_items && !data.tags.length ? (
             <Card className="flex flex-col items-center gap-4 px-6 py-16">
               <FolderPlus className="size-10 text-blue-500" />
               <h2>关注第一个项目文件夹</h2>

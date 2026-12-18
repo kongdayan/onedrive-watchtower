@@ -65,6 +65,7 @@ import {
   saveAndInterpretTeamsTranscript,
   scanAndStoreTeamsMeetings,
   searchStoredTeamsMeetings,
+  updateTeamsMeetingTags,
 } from '../services/teams-meetings.js';
 import { ingestPushEvents, type PushEvent } from '../services/tree-sync.js';
 import { resolveLocalFilePath, type LiveWatcherService } from '../services/watcher.js';
@@ -841,6 +842,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
         : undefined,
       include_silent: body.include_silent !== false,
       include_diffs: body.include_diffs !== false,
+      include_meetings: body.include_meetings !== false,
       auto_analyze: Boolean(body.auto_analyze),
     };
     const needWrite = Boolean(request.auto_analyze && request.include_diffs !== false);
@@ -1090,6 +1092,26 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       });
     } catch (error) {
       return reply.code(400).send({ message: errorMessage(error, '扫描本地 Teams 缓存失败') });
+    }
+  });
+
+  app.put<{
+    Params: { id: string };
+    Body?: { tags?: unknown; apply_to_series?: boolean };
+  }>('/api/teams/meetings/:id/tags', (req, reply) => {
+    const id = stringParam(req.params.id);
+    if (!id) return reply.code(400).send({ message: '无效的会议 ID' });
+    try {
+      const result = withStateDb(stateDbPath, (stateDb) =>
+        updateTeamsMeetingTags(stateDb, id, {
+          tags: req.body?.tags ?? [],
+          apply_to_series: req.body?.apply_to_series,
+        }),
+      );
+      hub.broadcast('teams_updated', { total: result.affected_count, last_scanned_at: now() });
+      return { ok: true, ...result };
+    } catch (error) {
+      return reply.code(404).send({ message: errorMessage(error, '保存会议 Tag 失败') });
     }
   });
 

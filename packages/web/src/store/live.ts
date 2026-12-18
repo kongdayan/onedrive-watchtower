@@ -104,6 +104,7 @@ export function connect() {
   });
   listen('teams_updated', () => {
     d(fetchTeamsMeetings());
+    analytics();
   });
   listen('snapshot_rebuilt', () => {
     pendingTree = undefined;

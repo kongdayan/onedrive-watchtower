@@ -1,9 +1,16 @@
-import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '@watchtower/shared';
+import { ensureMetaSchema, initStateDb, openMetaDb, openStateDb } from '../src/db/database.js';
+import { computeTagPulse } from '../src/services/analytics.js';
+import { generateTagDigest } from '../src/services/digest.js';
 import type { LoadedTeamsIdb } from '../src/services/teams-idb.js';
 import {
   buildTeamsMeetingRecapUrl,
+  deriveMeetingSeriesKey,
   extractTeamsMeetingsFromLoadedIdb,
   fetchTeamsTranscriptFromSharePointApi,
   getStoredTeamsTranscript,
@@ -12,6 +19,7 @@ import {
   parseTranscriptContent,
   saveAndInterpretTeamsTranscript,
   searchStoredTeamsMeetings,
+  updateTeamsMeetingTags,
 } from '../src/services/teams-meetings.js';
 
 const baseSettings: AppSettings = {
@@ -28,21 +36,21 @@ const baseSettings: AppSettings = {
 };
 
 describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation', () => {
+  let dir: string;
   let stateDb: DatabaseSync;
 
   beforeEach(() => {
-    stateDb = new DatabaseSync(':memory:');
-    stateDb.exec(`
-      CREATE TABLE app_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
-      CREATE TABLE teams_meetings (id TEXT PRIMARY KEY, timestamp_ms INTEGER NOT NULL DEFAULT 0, record_json TEXT NOT NULL, scanned_at INTEGER NOT NULL);
-      CREATE TABLE teams_transcripts (meeting_id TEXT PRIMARY KEY, format TEXT NOT NULL, raw_content TEXT NOT NULL, cues_json TEXT NOT NULL, summary_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL);
-    `);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchtower-teams-'));
+    const statePath = path.join(dir, 'state.sqlite');
+    initStateDb(statePath);
+    stateDb = openStateDb(statePath, false);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     stateDb.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('parses CallRecording XML, classifies transcript status accurately without AMS false positives, and synthesizes Teams Recap URLs', () => {
@@ -354,5 +362,136 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
       'ITEM_WITH_TR',
     ]);
     expect(searchStoredTeamsMeetings(stateDb, '不存在的关键词').items).toEqual([]);
+  });
+
+  it('supports series-inheriting business Tags on Teams meetings and surfaces them in Tag Pulse & Tag Digest', async () => {
+    const metaPath = path.join(dir, 'meta.sqlite');
+    ensureMetaSchema(metaPath);
+    const metaDb = openMetaDb(metaPath, false);
+    try {
+      const nowMs = Date.now();
+      const baseMeeting = (id: string, title: string, offsetHours: number) => ({
+        id,
+        title,
+        file_title: `${title}-20261217_090000-Meeting Recording.mp4`,
+        conv_topic: title,
+        timestamp: new Date(nowMs - offsetHours * 3600_000).toISOString(),
+        timestamp_ms: nowMs - offsetHours * 3600_000,
+        duration: '0:45:00',
+        duration_sec: 2700,
+        content_types: 'Recording+Transcript',
+        transcript_status: 'available' as const,
+        organizer: 'Alice',
+        organizer_id: 'a1',
+        initiator: 'Alice',
+        storage_owner: 'Alice',
+        storage_type: 'MeetingOrganizerOneDrive',
+        storage_bucket: 'OtherUserOneDrive' as const,
+        tenant_label: '',
+        recording_share_url: `https://acme-my.sharepoint.com/:v:/p/alice/${id}`,
+        recording_web_url: '',
+        teams_recap_url: '',
+        transcript_api_url: '',
+        transcript_list_api_url: '',
+        transcript_id: '',
+        notes_url: '',
+        meeting_join_url: '',
+        drive_id: 'b!1',
+        drive_item_id: id,
+        call_id: `call-${id}`,
+        ical_uid: '',
+        conversation_id: '',
+        sources: ['replychains-2'],
+        has_local_transcript: false,
+      });
+
+      const m1 = baseMeeting('M_WEEKLY_1', '[SJ] Pursuit AI - Weekly Meeting', 4);
+      const m2 = baseMeeting('M_WEEKLY_2', '[SJ] Pursuit AI - Weekly Meeting (1)', 28);
+      const mSolo = baseMeeting('M_SOLO', 'Architecture Review', 2);
+
+      // Series key normalizes trailing "(1)" so recurring sessions share one series key
+      expect(deriveMeetingSeriesKey(m1)).toBe(deriveMeetingSeriesKey(m2));
+      expect(deriveMeetingSeriesKey(m1)).not.toBe(deriveMeetingSeriesKey(mSolo));
+
+      const insert = stateDb.prepare('INSERT INTO teams_meetings VALUES (?, ?, ?, ?)');
+      insert.run(m1.id, m1.timestamp_ms, JSON.stringify(m1), 100);
+      insert.run(m2.id, m2.timestamp_ms, JSON.stringify(m2), 100);
+      insert.run(mSolo.id, mSolo.timestamp_ms, JSON.stringify(mSolo), 100);
+
+      // Tag M_WEEKLY_1 with series inheritance enabled -> covers both M_WEEKLY_1 and M_WEEKLY_2
+      const seriesResult = updateTeamsMeetingTags(stateDb, m1.id, {
+        tags: ['Pursuit AI', '周会纪要'],
+        apply_to_series: true,
+      });
+      expect(seriesResult.apply_to_series).toBe(true);
+      expect(seriesResult.affected_count).toBe(2);
+
+      // A future occurrence of the same weekly series automatically inherits the series tags
+      const m3 = baseMeeting('M_WEEKLY_3', '[SJ] Pursuit AI - Weekly Meeting', 1);
+      insert.run(m3.id, m3.timestamp_ms, JSON.stringify(m3), 101);
+
+      // Tagging M_SOLO individually with a meeting-only Tag
+      updateTeamsMeetingTags(stateDb, mSolo.id, {
+        tags: ['架构评审'],
+        apply_to_series: false,
+      });
+
+      // Add an interpreted transcript to M_WEEKLY_3
+      await saveAndInterpretTeamsTranscript(
+        stateDb,
+        m3,
+        {
+          content: `WEBVTT
+
+00:00:01.000 --> 00:00:08.000
+<v Alice>今天决定下周完成 Pursuit AI v2 里程碑发布，我来负责跟进验收清单。</v>
+`,
+          format: 'vtt',
+          source: 'import',
+        },
+        baseSettings,
+      );
+
+      const listed = listStoredTeamsMeetings(stateDb, baseSettings);
+      const listedM3 = listed.items.find((m) => m.id === 'M_WEEKLY_3')!;
+      expect(listedM3.tags).toEqual(['Pursuit AI', '周会纪要']);
+      expect(listedM3.series_count).toBe(3);
+
+      // Tag Pulse includes meeting-only Tags and recent_meetings with local summary overview
+      const pulse = computeTagPulse(stateDb, metaDb, { windowDays: 7, settings: baseSettings });
+      expect(pulse.summary.window_meetings).toBe(4);
+      const pursuitCard = pulse.tags.find((t) => t.tag === 'Pursuit AI')!;
+      expect(pursuitCard.window_meetings).toBe(3);
+      expect(pursuitCard.recent_meetings?.[0]?.id).toBe('M_WEEKLY_3');
+      expect(pursuitCard.recent_meetings?.[0]?.has_local_transcript).toBe(true);
+      expect(pursuitCard.recent_meetings?.[0]?.summary_overview).toBeTruthy();
+      expect(pursuitCard.active_members).toContain('Alice');
+      expect(pulse.tags.some((t) => t.tag === '架构评审')).toBe(true);
+
+      // Tag Digest includes 关联会议与结论 with key decisions & action items
+      const digest = generateTagDigest(
+        stateDb,
+        metaDb,
+        { window_days: 7, tags: ['Pursuit AI'], include_meetings: true },
+        baseSettings,
+      );
+      expect(digest.stats.meetings_covered).toBe(3);
+      expect(digest.stats.contributors).toBe(1);
+      expect(digest.markdown).toContain('### 关联会议与结论');
+      expect(digest.markdown).toContain('Pursuit AI - Weekly Meeting');
+      expect(digest.markdown).toContain('关键决策');
+
+      // Respects include_meetings: false
+      const digestNoMeetings = generateTagDigest(
+        stateDb,
+        metaDb,
+        { window_days: 7, tags: ['Pursuit AI'], include_meetings: false },
+        baseSettings,
+      );
+      expect(digestNoMeetings.stats.meetings_covered).toBeUndefined();
+      expect(digestNoMeetings.markdown).not.toContain('### 关联会议与结论');
+    } finally {
+      metaDb.close();
+    }
   });
 });

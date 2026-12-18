@@ -12,6 +12,7 @@ import type {
   TeamsTranscriptStatus,
 } from '@watchtower/shared';
 import { now, transaction } from '../db/database.js';
+import { normalizeTags } from '../db/queries.js';
 import { buildAuthHeaders, validateSharePointSiteUrl } from './sharepoint.js';
 import {
   discoverLocalTeamsIndexedDbPath,
@@ -1079,6 +1080,216 @@ function getScanMeta(stateDb: DatabaseSync): {
   }
 }
 
+/**
+ * Derives a normalized meeting series key so recurring meetings with the same theme
+ * (e.g. "[SJ] Pursuit AI - Weekly Meeting") automatically share and inherit business Tags.
+ */
+export function deriveMeetingSeriesKey(meeting: {
+  id: string;
+  title?: string;
+  file_title?: string;
+  conv_topic?: string;
+}): string {
+  const raw = (meeting.title || meeting.conv_topic || meeting.file_title || '').trim();
+  const cleaned = raw
+    .replace(/-\d{8}_\d{6}[-_ ].*$/i, '')
+    .replace(/\.(mp4|vtt|m4a|wav)$/i, '')
+    .replace(/\s*\(\d+\)\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!cleaned || cleaned === '未命名会议') return `meeting:${meeting.id}`;
+  return `series:${cleaned}`;
+}
+
+function loadTeamsTagMaps(stateDb: DatabaseSync) {
+  const seriesTags = new Map<string, string[]>();
+  const meetingTags = new Map<string, string[]>();
+  try {
+    const rows = stateDb
+      .prepare('SELECT target_key, target_type, tags_json FROM teams_meeting_tags')
+      .all() as Array<{ target_key: string; target_type: string; tags_json: string }>;
+    for (const r of rows) {
+      let tags: string[] = [];
+      try {
+        tags = normalizeTags(JSON.parse(r.tags_json));
+      } catch {
+        tags = [];
+      }
+      if (!tags.length) continue;
+      if (r.target_type === 'series') seriesTags.set(r.target_key, tags);
+      else meetingTags.set(r.target_key, tags);
+    }
+  } catch {
+    /* Older state DB before migration; ignore cleanly. */
+  }
+  return { seriesTags, meetingTags };
+}
+
+function mergeTagLists(a: string[], b: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...a, ...b]) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const k = clean.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(clean);
+  }
+  return out;
+}
+
+function decorateMeetingsWithTags(
+  stateDb: DatabaseSync,
+  records: TeamsMeetingRecord[],
+): TeamsMeetingRecord[] {
+  const { seriesTags, meetingTags } = loadTeamsTagMaps(stateDb);
+  const seriesCounts = new Map<string, number>();
+  for (const rec of records) {
+    const sk = deriveMeetingSeriesKey(rec);
+    rec.series_key = sk;
+    seriesCounts.set(sk, (seriesCounts.get(sk) ?? 0) + 1);
+  }
+  for (const rec of records) {
+    const sk = rec.series_key ?? deriveMeetingSeriesKey(rec);
+    const inherited = seriesTags.get(sk) ?? [];
+    const own = meetingTags.get(`meeting:${rec.id}`) ?? [];
+    rec.series_count = seriesCounts.get(sk) ?? 1;
+    rec.inherited_series_tags = inherited;
+    rec.tags = mergeTagLists(inherited, own);
+  }
+  return records;
+}
+
+export interface TaggedTeamsMeetingInfo {
+  meeting: TeamsMeetingRecord;
+  tags: string[];
+  summary?: TeamsMeetingSummary;
+}
+
+export function listTaggedTeamsMeetingsWithSummaries(
+  stateDb: DatabaseSync,
+): TaggedTeamsMeetingInfo[] {
+  const rows = stateDb
+    .prepare(
+      `SELECT m.record_json, t.updated_at AS tr_updated_at, t.summary_json AS tr_summary_json
+       FROM teams_meetings m
+       LEFT JOIN teams_transcripts t ON t.meeting_id = m.id
+       ORDER BY m.timestamp_ms DESC, m.id DESC`,
+    )
+    .all() as Array<{
+    record_json: string;
+    tr_updated_at: number | null;
+    tr_summary_json: string | null;
+  }>;
+
+  const parsed: Array<{ rec: TeamsMeetingRecord; summary?: TeamsMeetingSummary }> = [];
+  for (const r of rows) {
+    try {
+      const rec = JSON.parse(r.record_json) as TeamsMeetingRecord;
+      const hasLocal = typeof r.tr_updated_at === 'number' && r.tr_updated_at > 0;
+      let summary: TeamsMeetingSummary | undefined;
+      if (hasLocal && r.tr_summary_json) {
+        try {
+          summary = JSON.parse(r.tr_summary_json) as TeamsMeetingSummary;
+        } catch {
+          summary = undefined;
+        }
+      }
+      rec.has_local_transcript = hasLocal;
+      rec.transcript_updated_at = hasLocal ? r.tr_updated_at : null;
+      rec.transcript_summary_preview = summary?.overview || undefined;
+      parsed.push({ rec, summary });
+    } catch {
+      /* Ignore corrupt row. */
+    }
+  }
+  decorateMeetingsWithTags(
+    stateDb,
+    parsed.map((p) => p.rec),
+  );
+  return parsed
+    .filter((p) => (p.rec.tags?.length ?? 0) > 0)
+    .map((p) => ({
+      meeting: p.rec,
+      tags: p.rec.tags ?? [],
+      summary: p.summary,
+    }));
+}
+
+export function updateTeamsMeetingTags(
+  stateDb: DatabaseSync,
+  meetingId: string,
+  input: { tags: unknown; apply_to_series?: boolean },
+): {
+  meeting: TeamsMeetingRecord;
+  tags: string[];
+  apply_to_series: boolean;
+  series_key: string;
+  affected_count: number;
+} {
+  const meeting = getStoredTeamsMeeting(stateDb, meetingId);
+  if (!meeting) throw new Error('未找到指定会议记录');
+  const cleanTags = normalizeTags(input.tags);
+  const seriesKey = deriveMeetingSeriesKey(meeting);
+  const applyToSeries = input.apply_to_series !== false && seriesKey.startsWith('series:');
+  const targetKey = applyToSeries ? seriesKey : `meeting:${meetingId}`;
+  const targetType = applyToSeries ? 'series' : 'meeting';
+  const ts = now();
+
+  transaction(stateDb, () => {
+    if (cleanTags.length) {
+      stateDb
+        .prepare(
+          `INSERT INTO teams_meeting_tags(target_key, target_type, display_title, tags_json, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(target_key) DO UPDATE SET
+             display_title = excluded.display_title,
+             tags_json = excluded.tags_json,
+             updated_at = excluded.updated_at`,
+        )
+        .run(targetKey, targetType, meeting.title, JSON.stringify(cleanTags), ts);
+    } else {
+      stateDb.prepare('DELETE FROM teams_meeting_tags WHERE target_key=?').run(targetKey);
+    }
+    // When setting tags at the series level, remove redundant per-meeting overrides on this meeting
+    // so removing a tag from the series actually removes it cleanly.
+    if (applyToSeries) {
+      stateDb.prepare('DELETE FROM teams_meeting_tags WHERE target_key=?').run(`meeting:${meetingId}`);
+    }
+  });
+
+  const allMeetings = stateDb
+    .prepare('SELECT record_json FROM teams_meetings')
+    .all() as Array<{ record_json: string }>;
+  const decoded: TeamsMeetingRecord[] = [];
+  for (const r of allMeetings) {
+    try {
+      decoded.push(JSON.parse(r.record_json) as TeamsMeetingRecord);
+    } catch {
+      /* Ignore corrupt row. */
+    }
+  }
+  decorateMeetingsWithTags(stateDb, decoded);
+  const updated = decoded.find((m) => m.id === meetingId) ?? {
+    ...meeting,
+    series_key: seriesKey,
+    tags: cleanTags,
+  };
+  const affectedCount = applyToSeries
+    ? decoded.filter((m) => m.series_key === seriesKey).length
+    : 1;
+
+  return {
+    meeting: updated,
+    tags: updated.tags ?? cleanTags,
+    apply_to_series: applyToSeries,
+    series_key: seriesKey,
+    affected_count: affectedCount,
+  };
+}
+
 export function listStoredTeamsMeetings(
   stateDb: DatabaseSync,
   settings: AppSettings,
@@ -1134,6 +1345,8 @@ export function listStoredTeamsMeetings(
       /* Ignore corrupt row. */
     }
   }
+
+  decorateMeetingsWithTags(stateDb, items);
 
   return {
     items,
@@ -1221,8 +1434,10 @@ export function searchStoredTeamsMeetings(
       b.rec.timestamp_ms - a.rec.timestamp_ms ||
       a.rec.title.localeCompare(b.rec.title),
   );
+  const decorated = scored.slice(0, limit).map((s) => s.rec);
+  decorateMeetingsWithTags(stateDb, decorated);
   return {
-    items: scored.slice(0, limit).map((s) => s.rec),
+    items: decorated,
     elapsed_ms: Math.round((performance.now() - started) * 10) / 10,
   };
 }
@@ -1282,7 +1497,28 @@ export function getStoredTeamsMeeting(
     .get(meetingId) as { record_json?: string } | undefined;
   if (!row?.record_json) return null;
   try {
-    return JSON.parse(row.record_json) as TeamsMeetingRecord;
+    const rec = JSON.parse(row.record_json) as TeamsMeetingRecord;
+    const allRows = stateDb.prepare('SELECT record_json FROM teams_meetings').all() as Array<{
+      record_json: string;
+    }>;
+    const seriesKey = deriveMeetingSeriesKey(rec);
+    let seriesCount = 0;
+    for (const r of allRows) {
+      try {
+        const other = JSON.parse(r.record_json) as TeamsMeetingRecord;
+        if (deriveMeetingSeriesKey(other) === seriesKey) seriesCount += 1;
+      } catch {
+        /* Ignore corrupt row. */
+      }
+    }
+    const { seriesTags, meetingTags } = loadTeamsTagMaps(stateDb);
+    const inherited = seriesTags.get(seriesKey) ?? [];
+    const own = meetingTags.get(`meeting:${rec.id}`) ?? [];
+    rec.series_key = seriesKey;
+    rec.series_count = Math.max(1, seriesCount);
+    rec.inherited_series_tags = inherited;
+    rec.tags = mergeTagLists(inherited, own);
+    return rec;
   } catch {
     return null;
   }

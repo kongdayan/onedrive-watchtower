@@ -9,17 +9,20 @@ import {
   Eye,
   HardDrive,
   Link2,
+  Sparkles,
   Star,
   Clock,
   Database,
   LoaderCircle,
+  Video,
   X,
   Zap,
 } from 'lucide-react';
-import type { TreeItem } from '@watchtower/shared';
+import type { TeamsMeetingRecord, TreeItem } from '@watchtower/shared';
 import type { Ordering } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { openDiff, openPreview, openWatch, setActiveView, toast } from '@/store/appSlice';
+import { openTeamsMeeting } from '@/store/teamsSlice';
 import {
   type Column,
   selectRow,
@@ -39,7 +42,9 @@ import { Badge } from '@/components/ui/badge';
 import { groupScopesByDrive } from '@/lib/drives';
 import { getTagDotColor } from '@/lib/tags';
 import { buildShareableUrl } from '@/lib/urlState';
-import { cn, formatBytes, formatTimestamp, formatCount, canDiff } from '@/lib/utils';
+import { cn, formatBytes, formatTimestamp, formatTimeShort, formatCount, canDiff } from '@/lib/utils';
+
+const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
 
 function Inspector({ item }: { item: TreeItem }) {
   const d = useAppDispatch();
@@ -314,8 +319,18 @@ export function VirtualFinderView() {
   } = useAppSelector((s) => s.finder);
   const scopes = useAppSelector((s) => s.app.scopes);
   const watches = useAppSelector((s) => s.watchlist.items);
+  const teamsItems = useAppSelector((s) => s.teams.data?.items ?? EMPTY_TEAMS);
   const maxDiffMb = useAppSelector((s) => s.settings.settings?.maxDiffFileSizeMb);
   const watched = new Set(watches.map((w) => w.item_id));
+  const taggedMeetings = useMemo(
+    () =>
+      activeTag
+        ? teamsItems.filter((m) =>
+            (m.tags ?? []).some((t) => t.toLowerCase() === activeTag.toLowerCase()),
+          )
+        : [],
+    [activeTag, teamsItems],
+  );
   const pane = useRef<HTMLDivElement>(null);
   const drives = useMemo(() => groupScopesByDrive(scopes), [scopes]);
   const drive =
@@ -499,6 +514,45 @@ export function VirtualFinderView() {
           </div>
         </div>
       </div>
+      {activeTag && taggedMeetings.length > 0 && !smartMode && (
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b bg-muted/25 px-4 py-2 text-xs">
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-muted-foreground">
+            <Video className="size-3.5 text-violet-500" />
+            关联 Teams 会议 ({taggedMeetings.length})
+          </span>
+          <div className="flex items-center gap-1.5">
+            {taggedMeetings.slice(0, 8).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => d(openTeamsMeeting(m.id))}
+                title={m.transcript_summary_preview || `${m.title} · ${m.organizer}`}
+                className="inline-flex max-w-60 shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs transition-colors hover:border-violet-500/40 hover:bg-violet-500/5"
+              >
+                {m.has_local_transcript && (
+                  <Sparkles className="size-3 shrink-0 text-violet-500" />
+                )}
+                <span className="truncate font-medium">{m.title}</span>
+                {m.timestamp_ms > 0 && (
+                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                    {formatTimeShort(m.timestamp_ms / 1000)}
+                  </span>
+                )}
+              </button>
+            ))}
+            {taggedMeetings.length > 8 && (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="shrink-0"
+                onClick={() => d(setActiveView('teams'))}
+              >
+                全部 {taggedMeetings.length} 场 →
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {smartMode ? (
         <div className="min-h-0 flex-1 overflow-auto bg-card">
           {searchResults.map((i) => (
@@ -596,7 +650,11 @@ export function VirtualFinderView() {
               <div className="p-4">
                 <Empty>
                   {activeTag
-                    ? `点击左侧「${activeTag}」标签下的文件夹展开浏览`
+                    ? columns[0]?.total
+                      ? `点击左侧「${activeTag}」标签下的文件夹展开浏览`
+                      : taggedMeetings.length > 0
+                        ? `「${activeTag}」当前关联了 ${taggedMeetings.length} 场 Teams 会议，点击上方会议胶囊即可查看逐字稿与结论`
+                        : `「${activeTag}」暂无已关注的云盘目录`
                     : '选择文件或文件夹查看详情'}
                 </Empty>
               </div>
@@ -614,7 +672,7 @@ export function VirtualFinderView() {
         </p>
         <span className="sub">
           {activeTag
-            ? `标签盘 · ${formatCount(columns[0]?.total ?? 0)} 个已关注项目`
+            ? `标签盘 · ${formatCount(columns[0]?.total ?? 0)} 个关注目录${taggedMeetings.length ? ` · ${taggedMeetings.length} 场关联会议` : ''}`
             : `${drive?.label ?? 'OneDrive 云盘'} · ${formatCount(drive?.total_files)} 个文件 · ${formatBytes(drive?.total_size ?? 0)}`}
         </span>
       </footer>

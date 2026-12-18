@@ -364,6 +364,19 @@ export interface SilentAlert {
   severity: 'warning' | 'critical';
 }
 
+export interface TagPulseMeeting {
+  id: string;
+  title: string;
+  timestamp_ms: number;
+  duration: string;
+  organizer: string;
+  transcript_status: TeamsTranscriptStatus;
+  has_local_transcript: boolean;
+  summary_overview?: string;
+  key_decisions?: string[];
+  action_items?: string[];
+}
+
 export interface TagPulseCard {
   tag: string;
   watch_count: number;
@@ -372,6 +385,7 @@ export interface TagPulseCard {
   window_changes: number;
   window_creates: number;
   window_edits: number;
+  window_meetings?: number;
   active_members: string[];
   latest_change_at: number;
   days_since_last_change: number;
@@ -387,6 +401,7 @@ export interface TagPulseCard {
     size: number;
     materialized: boolean;
   }>;
+  recent_meetings?: TagPulseMeeting[];
 }
 
 export interface TagPulseResponse {
@@ -397,6 +412,7 @@ export interface TagPulseResponse {
     total_watched_items: number;
     today_changes: number;
     window_changes: number;
+    window_meetings?: number;
     hotspot_count: number;
     silent_alert_count: number;
     active_member_count: number;
@@ -580,6 +596,7 @@ export interface DigestRequest {
   tags?: string[];
   include_silent?: boolean;
   include_diffs?: boolean;
+  include_meetings?: boolean;
   auto_analyze?: boolean;
 }
 
@@ -594,6 +611,7 @@ export interface DigestResponse {
     contributors: number;
     silent_alerts: number;
     analyzed_diffs?: number;
+    meetings_covered?: number;
   };
 }
 
@@ -659,6 +677,10 @@ export interface TeamsMeetingRecord {
   has_local_transcript: boolean;
   transcript_updated_at?: number | null;
   transcript_summary_preview?: string;
+  series_key?: string;
+  series_count?: number;
+  tags?: string[];
+  inherited_series_tags?: string[];
 }
 
 export interface TeamsTranscriptCue {

@@ -8,8 +8,9 @@ import {
   Send,
   Settings2,
   Sparkles,
+  Video,
 } from 'lucide-react';
-import { UNTAGGED_LABEL, type DigestResponse } from '@watchtower/shared';
+import { UNTAGGED_LABEL, type DigestResponse, type TeamsMeetingRecord } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setActiveView, toast } from '@/store/appSlice';
@@ -91,24 +92,31 @@ function DigestPreview({ text }: { text: string }) {
   );
 }
 
+const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
+
 export function TagDigestView() {
   const d = useAppDispatch();
   const watches = useAppSelector((s) => s.watchlist.items);
+  const teamsItems = useAppSelector((s) => s.teams.data?.items ?? EMPTY_TEAMS);
   const settings = useAppSelector((s) => s.settings.settings);
   const sharepointReady = Boolean(
     settings?.sharepoint?.enabled && settings.sharepoint.credential.trim(),
   );
   const webhookReady = Boolean(settings?.webhook?.enabled && settings.webhook.url.trim());
   const tags = useMemo(() => {
-    const list = collectTagSuggestions(watches).map((s) => s.tag);
+    const list = collectTagSuggestions([
+      ...watches,
+      ...teamsItems.map((m) => ({ tags: m.tags ?? [] })),
+    ]).map((s) => s.tag);
     if (watches.some((w) => !w.tags.length)) list.push(UNTAGGED_LABEL);
     return list;
-  }, [watches]);
+  }, [watches, teamsItems]);
 
   const [chosen, choose] = useState<string[]>([]);
   const [days, setDays] = useState('7');
   const [silent, setSilent] = useState(true);
   const [diffs, setDiffs] = useState(true);
+  const [includeMeetings, setIncludeMeetings] = useState(true);
   const [autoAnalyze, setAutoAnalyze] = useState(true);
   const [report, set] = useState<DigestResponse>();
   const [busy, start] = useState(false);
@@ -180,6 +188,7 @@ export function TagDigestView() {
             </div>
           </div>
           <div className="space-y-3 border-t pt-4">
+            <Toggle label="包含关联 Teams 会议与纪要结论" checked={includeMeetings} onChange={setIncludeMeetings} />
             <Toggle label="包含静默风险告警" checked={silent} onChange={setSilent} />
             <Toggle label="附带文件变更 Diff 摘要" checked={diffs} onChange={setDiffs} />
             {diffs && (
@@ -208,6 +217,7 @@ export function TagDigestView() {
                     tags: chosen.length ? chosen : undefined,
                     include_silent: silent,
                     include_diffs: diffs,
+                    include_meetings: includeMeetings,
                     auto_analyze: diffs && sharepointReady && autoAnalyze,
                   }),
                 ),
@@ -224,6 +234,12 @@ export function TagDigestView() {
               <div className="line">
                 <Badge variant="secondary">{report.stats.tags_covered} 个 Tag</Badge>
                 <Badge variant="info">{report.stats.total_changes} 次变动</Badge>
+                {(report.stats.meetings_covered ?? 0) > 0 && (
+                  <Badge variant="purple">
+                    <Video className="size-3" />
+                    {report.stats.meetings_covered} 场会议
+                  </Badge>
+                )}
                 <Badge variant="secondary">{report.stats.contributors} 位成员</Badge>
                 {report.stats.silent_alerts > 0 && (
                   <Badge variant="warning">{report.stats.silent_alerts} 个静默告警</Badge>

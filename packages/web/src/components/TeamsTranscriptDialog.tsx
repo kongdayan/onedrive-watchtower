@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Tag,
   Upload,
   Users,
   Video,
@@ -22,7 +23,11 @@ import type { TeamsMeetingRecord, TeamsTranscriptRecord } from '@watchtower/shar
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { toast } from '@/store/appSlice';
-import { markMeetingInterpreted, openTeamsMeeting } from '@/store/teamsSlice';
+import {
+  markMeetingInterpreted,
+  openTeamsMeeting,
+  openTeamsTagDialog,
+} from '@/store/teamsSlice';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -190,7 +195,14 @@ export function TeamsTranscriptDialog() {
 
   if (!meetingId) return null;
 
-  const active = meeting ?? cachedMeeting;
+  const active = cachedMeeting
+    ? {
+        ...(meeting ?? cachedMeeting),
+        tags: cachedMeeting.tags ?? meeting?.tags,
+        inherited_series_tags: cachedMeeting.inherited_series_tags ?? meeting?.inherited_series_tags,
+        series_count: cachedMeeting.series_count ?? meeting?.series_count,
+      }
+    : meeting;
   const playUrl = active ? active.recording_share_url || active.recording_web_url : '';
 
   async function copyText(val: string, label: string) {
@@ -316,6 +328,29 @@ export function TeamsTranscriptDialog() {
               )}
               {active?.file_title && <span className="truncate">· {active.file_title}</span>}
             </DialogDescription>
+            {active && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {(active.tags ?? []).map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => dispatch(openTeamsTagDialog(active.id))}
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/18"
+                  >
+                    <Tag className="size-2.5" />
+                    <span>{tag}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => dispatch(openTeamsTagDialog(active.id))}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                >
+                  <Tag className="size-2.5" />
+                  <span>{(active.tags?.length ?? 0) > 0 ? '编辑 Tag' : '打业务 Tag'}</span>
+                </button>
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <div className="inline-flex rounded-lg border bg-muted/50 p-0.5">

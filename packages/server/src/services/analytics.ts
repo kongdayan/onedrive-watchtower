@@ -6,11 +6,13 @@ import {
   type PerfMetrics,
   type SilentAlert,
   type TagPulseCard,
+  type TagPulseMeeting,
   type TagPulseResponse,
   type TeamMatrixCell,
   type TeamMatrixResponse,
   type WatchItem,
 } from '@watchtower/shared';
+import { listTaggedTeamsMeetingsWithSummaries } from './teams-meetings.js';
 
 const DAY = 86400;
 type Watch = Pick<
@@ -383,12 +385,59 @@ export function computeTagPulse(
     );
   const activity = groupByTag(changes);
   const hot = groupByTag(hotspots);
+  const sinceMs = (now - windowDays * DAY) * 1000;
+  let taggedMeetings: ReturnType<typeof listTaggedTeamsMeetingsWithSummaries> = [];
+  try {
+    taggedMeetings = listTaggedTeamsMeetingsWithSummaries(stateDb);
+  } catch {
+    taggedMeetings = [];
+  }
+  const meetingsByTag = new Map<string, TagPulseMeeting[]>();
+  const windowMeetingIds = new Set<string>();
+  const allMeetingTags = new Set<string>();
+  for (const entry of taggedMeetings) {
+    for (const tag of entry.tags) {
+      if (options.tags && !options.tags.includes(tag)) continue;
+      allMeetingTags.add(tag);
+      if (entry.meeting.timestamp_ms < sinceMs) continue;
+      windowMeetingIds.add(entry.meeting.id);
+      const list = meetingsByTag.get(tag) ?? [];
+      list.push({
+        id: entry.meeting.id,
+        title: entry.meeting.title,
+        timestamp_ms: entry.meeting.timestamp_ms,
+        duration: entry.meeting.duration,
+        organizer: entry.meeting.organizer || entry.meeting.storage_owner,
+        transcript_status: entry.meeting.transcript_status,
+        has_local_transcript: entry.meeting.has_local_transcript,
+        summary_overview: entry.summary?.overview || entry.meeting.transcript_summary_preview,
+        key_decisions: entry.summary?.key_decisions?.slice(0, 3),
+        action_items: entry.summary?.action_items?.slice(0, 3),
+      });
+      meetingsByTag.set(tag, list);
+    }
+  }
+
+  const watchesByTag = groupByKey(watches, (w) => w.groupTags);
+  const tagKeys = new Set<string>([...watchesByTag.keys(), ...allMeetingTags]);
   const cards: TagPulseCard[] = [];
-  for (const [tag, group] of groupByKey(watches, (w) => w.groupTags)) {
+  for (const tag of tagKeys) {
     if (options.tags && !options.tags.includes(tag)) continue;
+    const group = watchesByTag.get(tag) ?? [];
     const events = activity.get(tag) ?? [];
-    const latest = group.reduce((ts, w) => Math.max(ts, w.latest), 0);
+    const tagMeetings = (meetingsByTag.get(tag) ?? []).sort(
+      (a, b) => b.timestamp_ms - a.timestamp_ms,
+    );
+    const latestFile = group.reduce((ts, w) => Math.max(ts, w.latest), 0);
+    const latestMeeting = tagMeetings[0]?.timestamp_ms
+      ? Math.floor(tagMeetings[0].timestamp_ms / 1000)
+      : 0;
+    const latest = Math.max(latestFile, latestMeeting);
     const monitored = group.filter((w) => w.silent_days > 0);
+    const activeMembers = members(events);
+    for (const m of tagMeetings) {
+      if (m.organizer && !activeMembers.includes(m.organizer)) activeMembers.push(m.organizer);
+    }
     cards.push({
       tag,
       watch_count: group.length,
@@ -397,9 +446,14 @@ export function computeTagPulse(
       window_changes: events.length,
       window_creates: events.filter((e) => e.actions.some(isCreate)).length,
       window_edits: events.filter((e) => e.actions.some(isEdit)).length,
-      active_members: members(events),
+      ...(tagMeetings.length > 0
+        ? { window_meetings: tagMeetings.length, recent_meetings: tagMeetings.slice(0, 4) }
+        : {}),
+      active_members: activeMembers,
       latest_change_at: latest,
-      days_since_last_change: age(latest || Math.max(...group.map((w) => w.created_at))),
+      days_since_last_change: age(
+        latest || (group.length ? Math.max(...group.map((w) => w.created_at)) : now),
+      ),
       is_silent: monitored.length > 0 && monitored.every(silent),
       hotspot_count: hot.get(tag)?.length ?? 0,
       recent_files: recentFiles(events, 6),
@@ -408,10 +462,16 @@ export function computeTagPulse(
   cards.sort(
     (a, b) =>
       Number(a.tag === UNTAGGED_LABEL) - Number(b.tag === UNTAGGED_LABEL) ||
-      b.window_changes - a.window_changes ||
+      b.window_changes + (b.window_meetings ?? 0) * 2 - (a.window_changes + (a.window_meetings ?? 0) * 2) ||
       Number(b.is_silent) - Number(a.is_silent) ||
       a.tag.localeCompare(b.tag),
   );
+  const allActiveMembers = new Set(members(changes));
+  for (const list of meetingsByTag.values()) {
+    for (const m of list) {
+      if (m.organizer) allActiveMembers.add(m.organizer);
+    }
+  }
   return {
     window_days: windowDays,
     generated_at: now,
@@ -424,9 +484,10 @@ export function computeTagPulse(
       total_watched_items: watches.length,
       today_changes: changes.filter(today).length,
       window_changes: changes.length,
+      ...(windowMeetingIds.size > 0 ? { window_meetings: windowMeetingIds.size } : {}),
       hotspot_count: hotspots.length,
       silent_alert_count: alerts.length,
-      active_member_count: members(changes).length,
+      active_member_count: allActiveMembers.size,
     },
   };
 }

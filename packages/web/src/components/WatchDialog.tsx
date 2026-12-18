@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import type { WatchItem } from '@watchtower/shared';
+import type { TeamsMeetingRecord, WatchItem } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { openWatch, toast, type Target } from '@/store/appSlice';
 import { saveWatch, fetchWatchlist } from '@/store/watchlistSlice';
@@ -132,11 +132,21 @@ function WatchForm({
   );
 }
 
+const EMPTY_MEETINGS: TeamsMeetingRecord[] = [];
+
 export function WatchDialog() {
   const d = useAppDispatch();
   const target = useAppSelector((s) => s.app.watchDialogTarget);
   const { items, ready } = useAppSelector((s) => s.watchlist);
-  const suggestions = useMemo(() => collectTagSuggestions(items), [items]);
+  const meetings = useAppSelector((s) => s.teams.data?.items ?? EMPTY_MEETINGS);
+  const suggestions = useMemo(
+    () =>
+      collectTagSuggestions([
+        ...items,
+        ...meetings.map((m) => ({ tags: m.tags ?? [] })),
+      ]),
+    [items, meetings],
+  );
   if (!target) return null;
   const existing = items.find((w) => w.item_id === target.item_id);
   return (

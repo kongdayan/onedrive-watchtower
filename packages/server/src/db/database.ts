@@ -133,6 +133,13 @@ export function initStateDb(file: string) {
         source TEXT NOT NULL DEFAULT 'import',
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS teams_meeting_tags (
+        target_key TEXT PRIMARY KEY,
+        target_type TEXT NOT NULL,
+        display_title TEXT NOT NULL DEFAULT '',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL
+      );
     `);
       addMissing(db, 'watchlist', 'silent_days', 'INTEGER NOT NULL DEFAULT 7');
     }),

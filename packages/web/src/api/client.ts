@@ -230,6 +230,15 @@ export const api = {
       'POST',
       indexedDbPath ? { indexedDbPath } : {},
     ),
+  updateTeamsTags: (id: string, body: { tags: string[]; apply_to_series?: boolean }) =>
+    request<{
+      ok: true;
+      meeting: TeamsMeetingRecord;
+      tags: string[];
+      apply_to_series: boolean;
+      series_key: string;
+      affected_count: number;
+    }>('teams/meetings/' + encodeURIComponent(id) + '/tags', 'PUT', body),
   teamsTranscript: (id: string) =>
     request<{ meeting: TeamsMeetingRecord; transcript: TeamsTranscriptRecord | null }>(
       'teams/meetings/' + encodeURIComponent(id) + '/transcript',

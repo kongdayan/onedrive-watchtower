@@ -12,6 +12,7 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Tag,
   Video,
 } from 'lucide-react';
 import type { TeamsMeetingRecord, TeamsStorageBucket, TeamsTranscriptStatus } from '@watchtower/shared';
@@ -20,9 +21,11 @@ import { setActiveView, toast } from '@/store/appSlice';
 import {
   fetchTeamsMeetings,
   openTeamsMeeting,
+  openTeamsTagDialog,
   scanTeamsMeetings,
 } from '@/store/teamsSlice';
 import { Choice, Empty } from '@/components/Common';
+import { collectTagSuggestions } from '@/lib/tags';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -81,6 +84,7 @@ export function TeamsMeetingsView() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [bucketFilter, setBucketFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
   const { columns, minTableWidth, setColumnWidth, resetColumn } = useResizableColumns(
     'teams-meetings',
     TEAMS_COLUMNS,
@@ -89,6 +93,11 @@ export function TeamsMeetingsView() {
   useEffect(() => {
     if (!data && !loading) void d(fetchTeamsMeetings());
   }, [d, data, loading]);
+
+  const tagOptions = useMemo(() => {
+    const items = data?.items ?? [];
+    return collectTagSuggestions(items.map((m) => ({ tags: m.tags ?? [] })));
+  }, [data]);
 
   const filtered = useMemo(() => {
     const items = data?.items ?? [];
@@ -102,13 +111,18 @@ export function TeamsMeetingsView() {
       if (bucketFilter === 'internal') {
         if (m.storage_bucket === 'ExternalTenant' || m.storage_bucket === 'ShortChunk') return false;
       } else if (bucketFilter && m.storage_bucket !== bucketFilter) return false;
+      if (tagFilter === '__untagged__') {
+        if ((m.tags?.length ?? 0) > 0) return false;
+      } else if (tagFilter) {
+        if (!(m.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase())) return false;
+      }
       if (q) {
-        const hay = `${m.title} ${m.file_title} ${m.organizer} ${m.storage_owner} ${m.tenant_label}`.toLowerCase();
+        const hay = `${m.title} ${m.file_title} ${m.organizer} ${m.storage_owner} ${m.tenant_label} ${(m.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [data, query, statusFilter, bucketFilter]);
+  }, [data, query, statusFilter, bucketFilter, tagFilter]);
 
   async function handleScan() {
     const res = await d(scanTeamsMeetings());
@@ -257,7 +271,18 @@ export function TeamsMeetingsView() {
           ]}
           onChange={setBucketFilter}
         />
-        {(query || statusFilter || bucketFilter) && (
+        <Choice
+          label="业务 Tag"
+          width="w-40"
+          value={tagFilter}
+          options={[
+            ['', '全部业务 Tag'],
+            ...tagOptions.map(({ tag, count }): [string, string] => [tag, `${tag} (${count ?? 0})`]),
+            ['__untagged__', '未打标签'],
+          ]}
+          onChange={setTagFilter}
+        />
+        {(query || statusFilter || bucketFilter || tagFilter) && (
           <Button
             size="sm"
             variant="ghost"
@@ -265,6 +290,7 @@ export function TeamsMeetingsView() {
               setQuery('');
               setStatusFilter('');
               setBucketFilter('');
+              setTagFilter('');
             }}
           >
             重置筛选
@@ -356,6 +382,33 @@ export function TeamsMeetingsView() {
                       >
                         {m.transcript_summary_preview || m.file_title || m.conv_topic || '—'}
                       </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        {(m.tags ?? []).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => d(openTeamsTagDialog(m.id))}
+                            title="点击编辑该会议或同主题系列的业务 Tag"
+                            className="inline-flex max-w-36 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/18"
+                          >
+                            <Tag className="size-2.5 shrink-0" />
+                            <span className="truncate">{tag}</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => d(openTeamsTagDialog(m.id))}
+                          title={
+                            (m.series_count ?? 1) > 1
+                              ? `为同主题系列（共 ${m.series_count} 场）设置业务 Tag`
+                              : '为该会议设置业务 Tag'
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                        >
+                          <Tag className="size-2.5" />
+                          <span>{(m.tags?.length ?? 0) > 0 ? '编辑' : '打 Tag'}</span>
+                        </button>
+                      </div>
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">

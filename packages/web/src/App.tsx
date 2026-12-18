@@ -14,6 +14,7 @@ import {
   Database,
   Video,
 } from 'lucide-react';
+import type { TeamsMeetingRecord } from '@watchtower/shared';
 import { api } from './api/client';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 import { connect } from './store/live';
@@ -42,6 +43,7 @@ import { DocDiffSheet } from './components/DocDiffSheet';
 import { GlobalSearchDialog } from './components/GlobalSearchDialog';
 import { KeyboardShortcutsDialog } from './components/KeyboardShortcutsDialog';
 import { TeamsTranscriptDialog } from './components/TeamsTranscriptDialog';
+import { TeamsTagDialog } from './components/TeamsTagDialog';
 import { WatchDialog } from './components/WatchDialog';
 import { TagPulseView } from './views/TagPulseView';
 import { TeamMatrixView } from './views/TeamMatrixView';
@@ -72,6 +74,8 @@ const GO_CHORDS: Record<string, View> = {
   w: 'watchlist',
   s: 'settings',
 };
+
+const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -116,9 +120,17 @@ export function App() {
     action: updatesAction,
   } = useAppSelector((s) => s.updates);
   const activeMeetingId = useAppSelector((s) => s.teams.activeMeetingId);
+  const teamsItems = useAppSelector((s) => s.teams.data?.items ?? EMPTY_TEAMS);
   const watches = useAppSelector((s) => s.watchlist.items);
   const count = watches.length;
-  const sidebarTags = useMemo(() => collectTagSuggestions(watches), [watches]);
+  const sidebarTags = useMemo(
+    () =>
+      collectTagSuggestions([
+        ...watches,
+        ...teamsItems.map((m) => ({ tags: m.tags ?? [] })),
+      ]),
+    [watches, teamsItems],
+  );
   const drives = useMemo(() => groupScopesByDrive(scopes), [scopes]);
   const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
   const [baseTitle, , Page] = pages[activeView];
@@ -394,7 +406,7 @@ export function App() {
                           <button
                             key={tag}
                             type="button"
-                            title={collapsed ? `标签盘：${tag}` : `查看「${tag}」下的所有关注文件夹`}
+                            title={collapsed ? `标签盘：${tag}` : `查看「${tag}」下的关注文件夹与关联会议`}
                             aria-current={tagActive ? 'page' : undefined}
                             onClick={() => navigateTagDrive(tag)}
                             className={cn(
@@ -602,6 +614,7 @@ export function App() {
       <WatchDialog />
       <DocDiffSheet />
       <TeamsTranscriptDialog />
+      <TeamsTagDialog />
       <GlobalSearchDialog />
       <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>

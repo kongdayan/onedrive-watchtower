@@ -152,11 +152,15 @@ export function generateTagDigest(
   });
   const { summary, tags, window_days } = pulse;
   const alerts = req.include_silent === false ? [] : pulse.silent_alerts;
+  const includeMeetings = req.include_meetings !== false;
+  const meetingsCovered = includeMeetings ? (summary.window_meetings ?? 0) : 0;
   const title = `Watchtower · 近 ${window_days} 天项目简报`;
   const lines = [
     `# ${title}`,
     '',
-    `**${tags.length} 个标签** · ${summary.window_changes} 次变更 · ${summary.active_member_count} 位贡献者` +
+    `**${tags.length} 个标签** · ${summary.window_changes} 次文件变更` +
+      (meetingsCovered > 0 ? ` · ${meetingsCovered} 场关联会议` : '') +
+      ` · ${summary.active_member_count} 位贡献者` +
       (req.include_silent === false ? '' : ` · ${alerts.length} 项静默预警`),
   ];
   const people = new Map<string, string[]>();
@@ -193,6 +197,26 @@ export function generateTagDigest(
           .map((f) => `${inline(f.name)}（${f.edit_count} 次）`)
           .join('、')}`,
       );
+    if (includeMeetings && card.recent_meetings?.length) {
+      lines.push('', '### 关联会议与结论', '');
+      for (const m of card.recent_meetings) {
+        const dt = m.timestamp_ms
+          ? new Date(m.timestamp_ms).toISOString().slice(0, 10)
+          : '';
+        const metaParts = [dt, m.duration, m.organizer ? inline(m.organizer) : ''].filter(Boolean);
+        lines.push(
+          `- **${inline(m.title)}**${metaParts.length ? `（${metaParts.join(' · ')}）` : ''}${
+            m.summary_overview ? ' — ' + inline(m.summary_overview.slice(0, 220)) : ''
+          }`,
+        );
+        if (m.key_decisions?.length) {
+          lines.push(`  - 关键决策：${m.key_decisions.map(inline).join('；')}`);
+        }
+        if (m.action_items?.length) {
+          lines.push(`  - 行动待办：${m.action_items.map(inline).join('；')}`);
+        }
+      }
+    }
   }
   if (alerts.length) {
     lines.push('', '## ⚠️ 静默预警', '');
@@ -216,6 +240,7 @@ export function generateTagDigest(
       total_changes: summary.window_changes,
       contributors: summary.active_member_count,
       silent_alerts: alerts.length,
+      ...(meetingsCovered > 0 ? { meetings_covered: meetingsCovered } : {}),
     },
   };
 }
