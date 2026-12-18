@@ -117,6 +117,22 @@ export function initStateDb(file: string) {
       CREATE TABLE IF NOT EXISTS doc_snapshots (item_id INTEGER PRIMARY KEY,path TEXT NOT NULL,
         content_hash TEXT NOT NULL DEFAULT '',text_content TEXT NOT NULL,updated_at INTEGER NOT NULL,modified_by TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS doc_diff_cache (item_id INTEGER PRIMARY KEY,result_json TEXT NOT NULL,analyzed_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS teams_meetings (
+        id TEXT PRIMARY KEY,
+        timestamp_ms INTEGER NOT NULL DEFAULT 0,
+        record_json TEXT NOT NULL,
+        scanned_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_teams_meetings_ts ON teams_meetings(timestamp_ms DESC);
+      CREATE TABLE IF NOT EXISTS teams_transcripts (
+        meeting_id TEXT PRIMARY KEY,
+        format TEXT NOT NULL DEFAULT 'vtt',
+        raw_content TEXT NOT NULL,
+        cues_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'import',
+        updated_at INTEGER NOT NULL
+      );
     `);
       addMissing(db, 'watchlist', 'silent_days', 'INTEGER NOT NULL DEFAULT 7');
     }),

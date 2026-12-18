@@ -54,6 +54,12 @@ export interface SharePointAuthConfig {
   credential: string;
 }
 
+export interface TeamsConfig {
+  enabled: boolean;
+  /** Optional custom path to https_teams.microsoft.com_0.indexeddb.leveldb (blank = auto-detect) */
+  indexedDbPath: string;
+}
+
 export interface AppSettings {
   driveSources: DriveSourceConfig[];
   defaultSilentDays: number;
@@ -64,6 +70,7 @@ export interface AppSettings {
   llm: LlmConfig;
   webhook: WebhookConfig;
   sharepoint?: SharePointAuthConfig;
+  teams?: TeamsConfig;
 }
 
 export interface ScopeSummary {
@@ -534,4 +541,103 @@ export interface SseUpdatePayload {
   affected_parent_ids: number[];
   deleted_ids: number[];
   pushed_at: number;
+}
+
+export type TeamsStorageBucket =
+  | 'MyOneDrive'
+  | 'OtherUserOneDrive'
+  | 'SharePointTeamSite'
+  | 'ExternalTenant'
+  | 'ShortChunk';
+
+/**
+ * Accurate transcript availability based purely on SharePoint/ODSP metadata
+ * (never trusting Teams XML's hardcoded placeholder `amsTranscript`).
+ */
+export type TeamsTranscriptStatus =
+  | 'available'
+  | 'recap_pending'
+  | 'recording_only'
+  | 'short_chunk';
+
+export interface TeamsMeetingRecord {
+  id: string;
+  title: string;
+  file_title: string;
+  conv_topic: string;
+  timestamp: string;
+  timestamp_ms: number;
+  duration: string;
+  duration_sec: number;
+  content_types: string;
+  transcript_status: TeamsTranscriptStatus;
+  organizer: string;
+  organizer_id: string;
+  initiator: string;
+  storage_owner: string;
+  storage_type: string;
+  storage_bucket: TeamsStorageBucket;
+  tenant_label: string;
+  recording_share_url: string;
+  recording_web_url: string;
+  teams_recap_url: string;
+  transcript_api_url: string;
+  transcript_list_api_url: string;
+  transcript_id: string;
+  notes_url: string;
+  meeting_join_url: string;
+  drive_id: string;
+  drive_item_id: string;
+  call_id: string;
+  ical_uid: string;
+  conversation_id: string;
+  sources: string[];
+  has_local_transcript: boolean;
+  transcript_updated_at?: number | null;
+  transcript_summary_preview?: string;
+}
+
+export interface TeamsTranscriptCue {
+  start: string;
+  end: string;
+  start_sec: number;
+  speaker: string;
+  text: string;
+}
+
+export interface TeamsMeetingSummary {
+  overview: string;
+  key_decisions: string[];
+  action_items: string[];
+  risks_and_followups: string[];
+  speakers: Array<{ name: string; segments: number; words: number }>;
+  mode: 'llm' | 'heuristic';
+  model?: string;
+}
+
+export interface TeamsTranscriptRecord {
+  meeting_id: string;
+  format: 'vtt' | 'text';
+  raw_content: string;
+  cues: TeamsTranscriptCue[];
+  summary: TeamsMeetingSummary;
+  source: 'sharepoint_api' | 'import' | 'paste';
+  updated_at: number;
+}
+
+export interface TeamsMeetingsResponse {
+  items: TeamsMeetingRecord[];
+  total: number;
+  last_scanned_at: number | null;
+  indexed_db_path: string;
+  detected_path: string | null;
+  stats: {
+    total: number;
+    with_recording: number;
+    available_transcripts: number;
+    recap_pending: number;
+    recording_only: number;
+    local_interpreted: number;
+    by_bucket: Record<string, number>;
+  };
 }

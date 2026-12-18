@@ -14,6 +14,7 @@ function base(): AppSettings {
     llm: { enabled: false, baseUrl: '', model: '', apiKey: '' },
     webhook: { enabled: false, url: '', provider: 'generic' },
     sharepoint: { enabled: false, authMode: 'cookie', credential: '' },
+    teams: { enabled: true, indexedDbPath: '' },
   };
 }
 export function getDefaultSettings(): AppSettings {
@@ -42,10 +43,11 @@ export function getDefaultSettings(): AppSettings {
     ),
   };
 }
-type SettingsPatch = Partial<Omit<AppSettings, 'llm' | 'webhook' | 'sharepoint'>> & {
+type SettingsPatch = Partial<Omit<AppSettings, 'llm' | 'webhook' | 'sharepoint' | 'teams'>> & {
   llm?: Partial<AppSettings['llm']>;
   webhook?: Partial<AppSettings['webhook']>;
   sharepoint?: Partial<NonNullable<AppSettings['sharepoint']>>;
+  teams?: Partial<NonNullable<AppSettings['teams']>>;
 };
 function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
   return {
@@ -59,6 +61,12 @@ function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
       credential: '',
       ...current.sharepoint,
       ...patch.sharepoint,
+    },
+    teams: {
+      enabled: true,
+      indexedDbPath: '',
+      ...current.teams,
+      ...patch.teams,
     },
   };
 }

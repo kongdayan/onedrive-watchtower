@@ -43,6 +43,14 @@ import {
 } from '../services/sharepoint.js';
 import { rebuildSnapshotFromSettings } from '../services/snapshot.js';
 import type { SseHub } from '../services/sse-hub.js';
+import {
+  fetchTeamsTranscriptFromSharePointApi,
+  getStoredTeamsMeeting,
+  getStoredTeamsTranscript,
+  listStoredTeamsMeetings,
+  saveAndInterpretTeamsTranscript,
+  scanAndStoreTeamsMeetings,
+} from '../services/teams-meetings.js';
 import { ingestPushEvents, type PushEvent } from '../services/tree-sync.js';
 import { resolveLocalFilePath, type LiveWatcherService } from '../services/watcher.js';
 
@@ -843,4 +851,137 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       rebuilding = false;
     }
   });
+
+  app.get('/api/teams/meetings', () => {
+    const initial = withStateDb(
+      stateDbPath,
+      (stateDb) => {
+        const settings = loadSettings(stateDb);
+        return { settings, data: listStoredTeamsMeetings(stateDb, settings) };
+      },
+      true,
+    );
+    if (
+      initial.data.total === 0 &&
+      initial.data.last_scanned_at === null &&
+      initial.settings.teams?.enabled !== false &&
+      initial.data.indexed_db_path
+    ) {
+      try {
+        return withStateDb(stateDbPath, (stateDb) =>
+          scanAndStoreTeamsMeetings(stateDb, initial.settings),
+        );
+      } catch {
+        return initial.data;
+      }
+    }
+    return initial.data;
+  });
+
+  app.post<{ Body?: { indexedDbPath?: string } }>('/api/teams/scan', (req, reply) => {
+    try {
+      return withStateDb(stateDbPath, (stateDb) => {
+        const settings = loadSettings(stateDb);
+        return scanAndStoreTeamsMeetings(stateDb, settings, stringParam(req.body?.indexedDbPath));
+      });
+    } catch (error) {
+      return reply.code(400).send({ message: errorMessage(error, '扫描本地 Teams 缓存失败') });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/api/teams/meetings/:id/transcript', (req, reply) => {
+    const id = stringParam(req.params.id);
+    if (!id) return reply.code(400).send({ message: '无效的会议 ID' });
+    const data = withStateDb(
+      stateDbPath,
+      (stateDb) => {
+        const meeting = getStoredTeamsMeeting(stateDb, id);
+        if (!meeting) return null;
+        const transcript = getStoredTeamsTranscript(stateDb, id);
+        return { meeting, transcript };
+      },
+      true,
+    );
+    if (!data) return reply.code(404).send({ message: '未找到指定会议记录' });
+    return data;
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body?: { content?: string; format?: 'vtt' | 'text'; source?: 'import' | 'paste' };
+  }>('/api/teams/meetings/:id/transcript', async (req, reply) => {
+    const id = stringParam(req.params.id);
+    const content = typeof req.body?.content === 'string' ? req.body.content : '';
+    if (!id || !content.trim()) {
+      return reply.code(400).send({ message: '请提供有效的逐字稿正文内容' });
+    }
+    const stateDb = openStateDb(stateDbPath, false);
+    try {
+      const meeting = getStoredTeamsMeeting(stateDb, id);
+      if (!meeting) return reply.code(404).send({ message: '未找到指定会议记录' });
+      const settings = loadSettings(stateDb);
+      const transcript = await saveAndInterpretTeamsTranscript(
+        stateDb,
+        meeting,
+        {
+          content,
+          format: req.body?.format,
+          source: req.body?.source === 'paste' ? 'paste' : 'import',
+        },
+        settings,
+      );
+      return { ok: true, transcript };
+    } catch (error) {
+      return reply.code(400).send({ message: errorMessage(error, '解析逐字稿失败') });
+    } finally {
+      stateDb.close();
+    }
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/api/teams/meetings/:id/transcript/fetch',
+    async (req, reply) => {
+      const id = stringParam(req.params.id);
+      if (!id) return reply.code(400).send({ message: '无效的会议 ID' });
+      const stateDb = openStateDb(stateDbPath, false);
+      try {
+        const meeting = getStoredTeamsMeeting(stateDb, id);
+        if (!meeting) return reply.code(404).send({ message: '未找到指定会议记录' });
+        const settings = loadSettings(stateDb);
+        const transcript = await fetchTeamsTranscriptFromSharePointApi(stateDb, meeting, settings);
+        return { ok: true, transcript };
+      } catch (error) {
+        return reply.code(400).send({ message: errorMessage(error, '在线拉取逐字稿失败') });
+      } finally {
+        stateDb.close();
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/teams/meetings/:id/transcript/summarize',
+    async (req, reply) => {
+      const id = stringParam(req.params.id);
+      if (!id) return reply.code(400).send({ message: '无效的会议 ID' });
+      const stateDb = openStateDb(stateDbPath, false);
+      try {
+        const meeting = getStoredTeamsMeeting(stateDb, id);
+        if (!meeting) return reply.code(404).send({ message: '未找到指定会议记录' });
+        const existing = getStoredTeamsTranscript(stateDb, id);
+        if (!existing) return reply.code(404).send({ message: '尚未保存该会议的逐字稿' });
+        const settings = loadSettings(stateDb);
+        const transcript = await saveAndInterpretTeamsTranscript(
+          stateDb,
+          meeting,
+          { content: existing.raw_content, format: existing.format, source: existing.source },
+          settings,
+        );
+        return { ok: true, transcript };
+      } catch (error) {
+        return reply.code(400).send({ message: errorMessage(error, '重新生成会议解读失败') });
+      } finally {
+        stateDb.close();
+      }
+    },
+  );
 }
