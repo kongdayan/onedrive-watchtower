@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, Code2, FileSpreadsheet, ListChecks, Search, Table2 } from 'lucide-react';
 import type { SheetDiff } from '@watchtower/shared';
 import { diffInlineTokens } from '@/lib/textDiff';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -101,12 +102,20 @@ function ChangedCellValue({
   );
 }
 
+function formatSheetHunkLabel(label: string | undefined, isEn: boolean): string {
+  if (!label || !isEn) return label ?? '';
+  const m = /^… 省略 (\d+) 行未变更 …$/.exec(label);
+  if (m) return `… ${m[1]} unchanged rows hidden …`;
+  return label;
+}
+
 export function SpreadsheetDiffViewer({
   sheetDiffs,
   leftVersionLabel,
   rightVersionLabel,
   onSwitchToText,
 }: SpreadsheetDiffViewerProps) {
+  const { isEn, t, tf } = useI18n();
   const defaultSheetIdx = Math.max(
     0,
     sheetDiffs.findIndex((s) => s.status !== 'unchanged'),
@@ -181,12 +190,12 @@ export function SpreadsheetDiffViewer({
                 )}
                 {s.status === 'added' && (
                   <Badge variant="success" className="h-4 px-1 text-[10px]">
-                    新增
+                    {t('新增', 'Added')}
                   </Badge>
                 )}
                 {s.status === 'removed' && (
                   <Badge variant="destructive" className="h-4 px-1 text-[10px]">
-                    已删
+                    {t('已删', 'Removed')}
                   </Badge>
                 )}
               </Button>
@@ -203,7 +212,7 @@ export function SpreadsheetDiffViewer({
               onClick={() => setView('grid')}
             >
               <Table2 className="size-3.5" />
-              表格对照
+              {t('表格对照', 'Grid Diff')}
             </Button>
             <Button
               size="xs"
@@ -212,7 +221,7 @@ export function SpreadsheetDiffViewer({
               onClick={() => setView('list')}
             >
               <ListChecks className="size-3.5" />
-              改动清单
+              {t('改动清单', 'Change List')}
               {sheet.cell_changes.length > 0 && (
                 <span className="ml-0.5 font-mono text-[10px] tabular-nums opacity-75">
                   ({sheet.cell_changes.length})
@@ -227,7 +236,7 @@ export function SpreadsheetDiffViewer({
                 onClick={onSwitchToText}
               >
                 <Code2 className="size-3.5" />
-                文本
+                {t('文本', 'Text')}
               </Button>
             )}
           </div>
@@ -239,7 +248,7 @@ export function SpreadsheetDiffViewer({
               className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
               onClick={() => setOnlyChangedRows((v) => !v)}
             >
-              {onlyChangedRows ? '仅变动行' : '含上下文'}
+              {onlyChangedRows ? t('仅变动行', 'Changed Rows Only') : t('含上下文', 'With Context')}
             </Button>
           )}
 
@@ -248,7 +257,7 @@ export function SpreadsheetDiffViewer({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索单元格..."
+              placeholder={t('搜索单元格...', 'Search cells...')}
               className="h-6 pl-7 text-xs"
             />
           </div>
@@ -260,14 +269,14 @@ export function SpreadsheetDiffViewer({
         {view === 'grid' ? (
           sheet.col_count === 0 ? (
             <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
-              空工作表
+              {t('空工作表', 'Empty worksheet')}
             </div>
           ) : (
             <table className="w-max min-w-full border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
                 <tr className="border-b text-[11px] text-muted-foreground">
                   <th className="w-16 border-r bg-muted px-2 py-1.5 text-center font-mono select-none">
-                    行号
+                    {t('行号', 'Row')}
                   </th>
                   {Array.from({ length: sheet.col_count }, (_, ci) => (
                     <th
@@ -293,7 +302,7 @@ export function SpreadsheetDiffViewer({
                         className="border-y bg-sky-500/8 text-center text-[11px] text-sky-700 dark:text-sky-300"
                       >
                         <td colSpan={sheet.col_count + 1} className="px-3 py-1 select-none">
-                          {row.hunk_label}
+                          {formatSheetHunkLabel(row.hunk_label, isEn)}
                         </td>
                       </tr>
                     );
@@ -369,7 +378,9 @@ export function SpreadsheetDiffViewer({
                       colSpan={sheet.col_count + 1}
                       className="py-12 text-center text-muted-foreground"
                     >
-                      {query ? '没有匹配该关键词的单元格' : '该工作表无变化'}
+                      {query
+                        ? t('没有匹配该关键词的单元格', 'No cells match this query')
+                        : t('该工作表无变化', 'No changes in this worksheet')}
                     </td>
                   </tr>
                 )}
@@ -378,19 +389,27 @@ export function SpreadsheetDiffViewer({
           )
         ) : visibleChanges.length === 0 ? (
           <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
-            {query ? '没有匹配该关键词的改动记录' : `工作表「${sheet.name}」在此版本间无单元格改动`}
+            {query
+              ? t('没有匹配该关键词的改动记录', 'No matching change records')
+              : tf(
+                  '工作表「{name}」在此版本间无单元格改动',
+                  'No cell changes in sheet "{name}" between these versions',
+                  { name: sheet.name },
+                )}
           </div>
         ) : (
           <table className="w-full table-fixed border-collapse text-xs">
             <thead className="sticky top-0 z-10 border-b bg-muted/95 text-left text-[11px] font-medium text-muted-foreground backdrop-blur">
               <tr>
-                <th className="w-24 border-r px-3 py-2">单元格</th>
-                <th className="w-48 border-r px-3 py-2">列名 / 行标识</th>
+                <th className="w-24 border-r px-3 py-2">{t('单元格', 'Cell')}</th>
+                <th className="w-48 border-r px-3 py-2">{t('列名 / 行标识', 'Column / Row')}</th>
                 <th className="w-1/2 border-r px-3 py-2">
-                  旧值{leftVersionLabel ? ` (${leftVersionLabel})` : ''}
+                  {t('旧值', 'Previous Value')}
+                  {leftVersionLabel ? ` (${leftVersionLabel})` : ''}
                 </th>
                 <th className="w-1/2 px-3 py-2">
-                  新值{rightVersionLabel ? ` (${rightVersionLabel})` : ''}
+                  {t('新值', 'New Value')}
+                  {rightVersionLabel ? ` (${rightVersionLabel})` : ''}
                 </th>
               </tr>
             </thead>
@@ -414,7 +433,7 @@ export function SpreadsheetDiffViewer({
                     {c.old_value ? (
                       highlightSearch(c.old_value, query)
                     ) : (
-                      <span className="text-muted-foreground/50">（空）</span>
+                      <span className="text-muted-foreground/50">{t('（空）', '(empty)')}</span>
                     )}
                   </td>
                   <td className="bg-emerald-500/6 px-3 py-2 whitespace-pre-wrap break-words text-emerald-900 dark:text-emerald-200">
@@ -424,7 +443,9 @@ export function SpreadsheetDiffViewer({
                         {c.new_value ? (
                           highlightSearch(c.new_value, query)
                         ) : (
-                          <span className="text-muted-foreground/50">（已清空）</span>
+                          <span className="text-muted-foreground/50">
+                            {t('（已清空）', '(cleared)')}
+                          </span>
                         )}
                       </span>
                     </span>

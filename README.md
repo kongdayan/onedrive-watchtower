@@ -16,9 +16,9 @@ English | [简体中文](./README.zh-CN.md)
 
 <br />
 
-<img src="./docs/assets/hero.png" alt="Watchtower Tag Pulse Dashboard and Deep PPTX Diff Showcase (Mock Data)" width="100%" />
+<img src="./docs/assets/en/hero.png" alt="Watchtower Tag Pulse Dashboard and Deep PPTX Diff Showcase (Mock Data)" width="100%" />
 
-<sub>*All screenshots use 100% synthetic mock data. UI is currently localized in Simplified Chinese with English i18n on the roadmap.*</sub>
+<sub>*All screenshots use 100% synthetic mock data. Built-in 1-click **English / 简体中文** UI switcher in the top header and Settings.*</sub>
 
 </div>
 
@@ -44,7 +44,7 @@ When your team shares **100,000+ documents** across OneDrive/SharePoint and runs
 ### 1. Tag Business Pulse & Risk Radar (Default Home)
 Organize watched folders and recurring Teams meetings under business **Tags** (`Project Apollo`, `Q2 Architecture`, `Release Readiness`, `Weekly Leadership`). Instantly spot **today's & 7-day activity**, **🔥 48h hotspot files** edited repeatedly during sprints, **⚠️ silent project alerts** when a tracked deliverable goes untouched for *N* days, and **AI meeting summaries** merged right into each Tag card.
 
-<img src="./docs/assets/preview-pulse.png" alt="Watchtower Tag Pulse Dashboard" width="100%" />
+<img src="./docs/assets/en/preview-pulse.png" alt="Watchtower Tag Pulse Dashboard" width="100%" />
 
 ---
 
@@ -55,7 +55,7 @@ Open any tracked file to inspect **what actually changed** between `v(N-1)` and 
 - **Google Docs–Style Version Rail**: Click any historical version on the right rail to compare instantly, paired with optional OpenAI-compatible 3-point LLM change summaries (*Core Change / Decisions & Risks / Impact & People*).
 - **SharePoint Auth Health & Auto-Renewal**: Parses `FedAuth` embedded expiry, Cookie-Editor JSON `expirationDate`, and JWT `exp` with zero network calls; runs lightweight background checks every 30 minutes, auto-merges sliding `Set-Cookie` renewals, and proactively alerts via top banner, notification center, and optional Webhook when `< 24h` remains.
 
-<img src="./docs/assets/preview-diff.png" alt="Watchtower Deep PPTX Diff and Version History" width="100%" />
+<img src="./docs/assets/en/preview-diff.png" alt="Watchtower Deep PPTX Diff and Version History" width="100%" />
 
 ---
 
@@ -65,14 +65,14 @@ Deserializes the local **New Microsoft Teams** IndexedDB (`LevelDB` + `Snappy` +
 - **Series Tag Inheritance**: Tagging one session of a weekly recurring meeting automatically tags all past and future sessions in that series — flowing seamlessly into **Tag Pulse** and **Manager Digests**.
 - **One-Click Playback & Transcript Interpretation**: Direct links to SharePoint Stream playback, Teams Recap, Transcript API, and local VTT/text AI summarization.
 
-<img src="./docs/assets/preview-teams.png" alt="Watchtower Teams Meetings and Transcript Studio" width="100%" />
+<img src="./docs/assets/en/preview-teams.png" alt="Watchtower Teams Meetings and Transcript Studio" width="100%" />
 
 ---
 
 ### 4. Multi-Drive Miller Columns, Tag Drives & ⌘K Unified Search
 Browse multiple OneDrive accounts (Business + Personal) in a fast macOS **Miller Columns** file explorer with per-drive independent sync, native-style cloud vs. cached icons, macOS-inspired **sidebar Tag Drives**, **⌘K** instant search across both files and Teams meetings, and copyable deep-link URLs.
 
-<img src="./docs/assets/preview-finder.png" alt="Watchtower OneDrive Miller Columns and Tag Drives" width="100%" />
+<img src="./docs/assets/en/preview-finder.png" alt="Watchtower OneDrive Miller Columns and Tag Drives" width="100%" />
 
 ---
 
@@ -102,7 +102,7 @@ Watchtower is currently **production-ready on macOS** (native OneDrive DBFS + Sy
 | **Local Folders / Mounted Drives** | `generic-filesystem` | ✅ **Available** | Works on macOS / Windows / Linux for any local or mounted directory |
 | **Windows · OneDrive** | `sync-engine-only` | 🚧 **Beta / Next** | Reads `%LOCALAPPDATA%/Microsoft/OneDrive/settings/*/SyncEngineDatabase.db` + Windows Teams IndexedDB |
 | **Google Drive / Dropbox / iCloud Drive** | Dedicated metadata adapters | 🗺️ **Roadmap** | Zero-download metadata adapters & native placeholder awareness |
-| **English UI Localization (i18n)** | Web Console | 🗺️ **Roadmap** | Full EN / ZH runtime language toggle in Settings |
+| **Bilingual Web Console (EN / 简体中文)** | Web UI i18n | ✅ **Production Ready** | Auto-detects browser locale with instant top-bar & Settings switcher (`?lang=en` / `?lang=zh-CN`) |
 
 ---
 

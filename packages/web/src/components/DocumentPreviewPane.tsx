@@ -10,6 +10,7 @@ import {
   WrapText,
 } from 'lucide-react';
 import type { PreviewSheet } from '@watchtower/shared';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -248,6 +249,7 @@ function SheetTablePreview({
   sheets: PreviewSheet[];
   query: string;
 }) {
+  const { t, tf } = useI18n();
   const [sheetIdx, setSheetIdx] = useState(0);
   const sheet = sheets[sheetIdx] ?? sheets[0];
   if (!sheet) return null;
@@ -274,7 +276,10 @@ function SheetTablePreview({
         ))}
         {sheet.truncated && (
           <span className="ml-auto text-[11px] text-muted-foreground whitespace-nowrap">
-            仅预览前 {sheet.rows.length + 1} / {sheet.total_rows} 行
+            {tf('仅预览前 {shown} / {total} 行', 'Showing first {shown} of {total} rows', {
+              shown: sheet.rows.length + 1,
+              total: sheet.total_rows,
+            })}
           </span>
         )}
       </div>
@@ -334,7 +339,12 @@ function SheetTablePreview({
                   colSpan={Math.max(2, sheet.headers.length + 1)}
                   className="py-8 text-center text-muted-foreground"
                 >
-                  {query ? '当前工作表没有匹配该关键词的单元格' : '空工作表'}
+                  {query
+                    ? t(
+                        '当前工作表没有匹配该关键词的单元格',
+                        'No cells match this query in this worksheet',
+                      )
+                    : t('空工作表', 'Empty worksheet')}
                 </td>
               </tr>
             )}
@@ -352,6 +362,7 @@ export function DocumentPreviewPane({
   sheets,
   truncated,
 }: DocumentPreviewPaneProps) {
+  const { t, tf } = useI18n();
   const lowerExt = ext.toLowerCase().replace(/^\./, '');
   const hasRichMode =
     (Boolean(sheets?.length) && ['xlsx', 'xlsm', 'csv'].includes(lowerExt)) ||
@@ -392,16 +403,18 @@ export function DocumentPreviewPane({
   }
 
   const kindLabel = sheets?.length
-    ? '电子表格'
+    ? t('电子表格', 'Spreadsheet')
     : lowerExt === 'docx'
-      ? 'Word 文档'
+      ? t('Word 文档', 'Word Document')
       : lowerExt === 'pptx'
-        ? 'PPT 幻灯片'
+        ? t('PPT 幻灯片', 'Presentation')
         : lowerExt === 'md'
-          ? 'Markdown 文档'
+          ? t('Markdown 文档', 'Markdown')
           : lowerExt === 'pdf'
-            ? 'PDF 文本'
-            : `${lowerExt.toUpperCase() || 'TXT'} 代码/文本`;
+            ? t('PDF 文本', 'PDF Text')
+            : tf('{ext} 代码/文本', '{ext} Code / Text', {
+                ext: lowerExt.toUpperCase() || 'TXT',
+              });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -420,8 +433,11 @@ export function DocumentPreviewPane({
             {kindLabel}
           </Badge>
           <span className="text-xs tabular-nums text-muted-foreground whitespace-nowrap">
-            {lines.length} 行 · {content.length.toLocaleString()} 字符
-            {truncated ? '（已截断超长部分）' : ''}
+            {tf('{lines} 行 · {chars} 字符', '{lines} lines · {chars} chars', {
+              lines: lines.length,
+              chars: content.length.toLocaleString(),
+            })}
+            {truncated ? t('（已截断超长部分）', ' (truncated)') : ''}
           </span>
           {hasRichMode && (
             <div className="inline-flex rounded-md border bg-background p-0.5">
@@ -431,7 +447,7 @@ export function DocumentPreviewPane({
                 className="h-7 shrink-0 whitespace-nowrap"
                 onClick={() => setMode('rich')}
               >
-                页面预览
+                {t('页面预览', 'Page View')}
               </Button>
               <Button
                 size="xs"
@@ -440,7 +456,7 @@ export function DocumentPreviewPane({
                 onClick={() => setMode('raw')}
               >
                 <Code2 className="size-3.5" />
-                源码 / 行号
+                {t('源码 / 行号', 'Source / Lines')}
               </Button>
             </div>
           )}
@@ -452,7 +468,7 @@ export function DocumentPreviewPane({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`在 ${name} 中查找...`}
+              placeholder={tf('在 {name} 中查找...', 'Find in {name}...', { name })}
               className="h-7 pl-8 text-xs"
             />
           </div>
@@ -464,7 +480,7 @@ export function DocumentPreviewPane({
               onClick={() => setWrap((v) => !v)}
             >
               <WrapText className="size-3.5" />
-              {wrap ? '换行' : '滚动'}
+              {wrap ? t('换行', 'Wrap') : t('滚动', 'Scroll')}
             </Button>
           )}
           <Button
@@ -474,7 +490,7 @@ export function DocumentPreviewPane({
             onClick={copyAll}
           >
             {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-            {copied ? '已复制' : '复制全文'}
+            {copied ? t('已复制', 'Copied') : t('复制全文', 'Copy All')}
           </Button>
         </div>
       </div>
@@ -482,7 +498,7 @@ export function DocumentPreviewPane({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card">
         {!content.trim() && !sheets?.length ? (
           <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-            未提取到可显示的文本内容
+            {t('未提取到可显示的文本内容', 'No displayable text extracted')}
           </div>
         ) : mode === 'rich' && sheets?.length ? (
           <SheetTablePreview sheets={sheets} query={query} />
@@ -498,7 +514,7 @@ export function DocumentPreviewPane({
                   <Badge variant="outline">Slide {s.num}</Badge>
                 </div>
                 <div className="space-y-1.5 whitespace-pre-wrap text-sm leading-7">
-                  {highlightText(s.body || '（空白页）', query)}
+                  {highlightText(s.body || t('（空白页）', '(Blank slide)'), query)}
                 </div>
               </div>
             ))}
@@ -539,7 +555,7 @@ export function DocumentPreviewPane({
                 {filteredCodeLines.length === 0 && (
                   <tr>
                     <td colSpan={2} className="py-10 text-center text-muted-foreground">
-                      没有匹配该关键词的代码行
+                      {t('没有匹配该关键词的代码行', 'No lines match this query')}
                     </td>
                   </tr>
                 )}

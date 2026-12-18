@@ -15,6 +15,7 @@ import {
   type TagSuggestion,
 } from '@/lib/tags';
 import { TagInput } from './TagInput';
+import { useI18n } from '@/lib/i18n';
 
 function WatchForm({
   target,
@@ -26,6 +27,7 @@ function WatchForm({
   suggestions: TagSuggestion[];
 }) {
   const d = useAppDispatch();
+  const { t } = useI18n();
   const defaults = useAppSelector((s) => s.settings.settings?.defaultSilentDays);
   const tagInputId = useId();
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
@@ -64,14 +66,14 @@ function WatchForm({
         setBusy(false);
         if (saveWatch.fulfilled.match(result)) {
           d(openWatch(null));
-          d(toast('已保存关注设置'));
+          d(toast(t('已保存关注设置', 'Watch settings saved')));
           d(fetchTagPulse());
-        } else setError(result.error.message ?? '保存失败');
+        } else setError(result.error.message ?? t('保存失败', 'Failed to save'));
       }}
     >
       <div className="space-y-1.5">
         <label htmlFor={tagInputId} className="block text-sm font-medium">
-          业务 Tag
+          {t('业务 Tag', 'Business Tags')}
         </label>
         <TagInput
           id={tagInputId}
@@ -83,19 +85,25 @@ function WatchForm({
         />
       </div>
       <label className="block space-y-1.5 text-sm font-medium">
-        <span>备注</span>
+        <span>{t('备注', 'Notes')}</span>
         <Textarea className="font-normal" value={desc} onChange={(e) => setDesc(e.target.value)} />
       </label>
-      {folder && <Toggle label="包含子文件夹" checked={recursive} onChange={setRecursive} />}
+      {folder && (
+        <Toggle
+          label={t('包含子文件夹', 'Include subfolders')}
+          checked={recursive}
+          onChange={setRecursive}
+        />
+      )}
       <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
         <Toggle
-          label="启用无更新静默告警"
+          label={t('启用无更新静默告警', 'Enable silent inactivity alert')}
           checked={silentEnabled}
           onChange={setSilentEnabled}
         />
         {silentEnabled ? (
           <label className="flex items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
-            <span>连续无更新天数阈值</span>
+            <span>{t('连续无更新天数阈值', 'Alert after days of inactivity')}</span>
             <div className="flex items-center gap-1.5">
               <Input
                 className="h-8 w-20 font-normal text-foreground"
@@ -106,12 +114,15 @@ function WatchForm({
                 value={days}
                 onChange={(e) => setDays(e.target.value)}
               />
-              <span>天</span>
+              <span>{t('天', 'days')}</span>
             </div>
           </label>
         ) : (
           <p className="text-[11px] text-muted-foreground">
-            默认关闭。仅适合需要定期交付更新的项目目录，参考资料或归档目录建议保持关闭。
+            {t(
+              '默认关闭。仅适合需要定期交付更新的项目目录，参考资料或归档目录建议保持关闭。',
+              'Off by default. Best for active deliverables; keep off for reference or archive folders.',
+            )}
           </p>
         )}
       </div>
@@ -122,10 +133,10 @@ function WatchForm({
       )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => d(openWatch(null))}>
-          取消
+          {t('取消', 'Cancel')}
         </Button>
         <Button type="submit" disabled={busy}>
-          {busy ? '保存中…' : '保存关注'}
+          {busy ? t('保存中…', 'Saving…') : t('保存关注', 'Save Watch')}
         </Button>
       </DialogFooter>
     </form>
@@ -136,6 +147,7 @@ const EMPTY_MEETINGS: TeamsMeetingRecord[] = [];
 
 export function WatchDialog() {
   const d = useAppDispatch();
+  const { t } = useI18n();
   const target = useAppSelector((s) => s.app.watchDialogTarget);
   const { items, ready } = useAppSelector((s) => s.watchlist);
   const meetings = useAppSelector((s) => s.teams.data?.items ?? EMPTY_MEETINGS);
@@ -152,7 +164,7 @@ export function WatchDialog() {
   return (
     <Dialog open onOpenChange={() => d(openWatch(null))}>
       <DialogContent>
-        <DialogTitle>{existing ? '编辑关注' : '添加关注'}</DialogTitle>
+        <DialogTitle>{existing ? t('编辑关注', 'Edit Watch') : t('添加关注', 'Add Watch')}</DialogTitle>
         <DialogDescription>{target.name}</DialogDescription>
         {ready ? (
           <WatchForm
@@ -162,7 +174,9 @@ export function WatchDialog() {
             suggestions={suggestions}
           />
         ) : (
-          <Button onClick={() => d(fetchWatchlist())}>重新加载关注设置</Button>
+          <Button onClick={() => d(fetchWatchlist())}>
+            {t('重新加载关注设置', 'Reload watchlist')}
+          </Button>
         )}
       </DialogContent>
     </Dialog>

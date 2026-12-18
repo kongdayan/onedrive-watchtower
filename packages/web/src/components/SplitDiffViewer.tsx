@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { DiffLine, DocStructuralChange, SplitDiffRow } from '@watchtower/shared';
 import { buildClientSplitRows, diffInlineTokens, type InlineSegment } from '@/lib/textDiff';
+import { translateStructuralLabel, useI18n } from '@/lib/i18n';
 import { cn, formatTimestamp } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Input, Textarea } from './ui/input';
@@ -181,6 +182,19 @@ function structuralIcon(category: DocStructuralChange['category']) {
   }
 }
 
+function formatHunkText(text: string, isEn: boolean): string {
+  if (!isEn) return text;
+  const omittedContent = /^… 省略 (\d+) 行未变更内容 …$/.exec(text);
+  if (omittedContent) return `… ${omittedContent[1]} unchanged lines hidden …`;
+  const omittedLines = /^… 省略 (\d+) 行 …$/.exec(text);
+  if (omittedLines) return `… ${omittedLines[1]} lines hidden …`;
+  const truncated = /^… 为保障渲染流畅，已截断剩余 (\d+) 行 …$/.exec(text);
+  if (truncated) return `… ${truncated[1]} remaining lines truncated for smooth rendering …`;
+  const unchangedRest = /^… 其余 (\d+) 行均未变化 …$/.exec(text);
+  if (unchangedRest) return `… ${unchangedRest[1]} remaining lines unchanged …`;
+  return text;
+}
+
 export function SplitDiffViewer({
   fileName,
   hasPreviousSnapshot,
@@ -199,6 +213,7 @@ export function SplitDiffViewer({
   previousAnalyzedAt,
   onConfigureSharePoint,
 }: SplitDiffViewerProps) {
+  const { locale, isEn, t, tf } = useI18n();
   const [layout, setLayout] = useState<'split' | 'unified'>('split');
   const [fullContext, setFullContext] = useState(false);
   const [wrap, setWrap] = useState(true);
@@ -301,11 +316,11 @@ export function SplitDiffViewer({
   const searchMark = 'rounded-[2px] bg-amber-300/80 text-zinc-950 dark:bg-amber-400/80';
 
   const leftHeader = customMode
-    ? '左侧：自定义粘贴文本'
+    ? t('左侧：自定义粘贴文本', 'Left: Custom Pasted Text')
     : hasPreviousSnapshot
-      ? `${leftVersionLabel ? `旧版 ${leftVersionLabel}` : '旧版本快照'}${previousAnalyzedAt ? ` · ${formatTimestamp(previousAnalyzedAt)}` : ''}${leftMeta ? ` · ${leftMeta}` : ''}`
-      : '旧版本快照（尚未建立上一版）';
-  const rightHeader = `${rightVersionLabel ? `新版 ${rightVersionLabel}` : '最新版本'} · ${fileName}${analyzedAt ? ` · ${formatTimestamp(analyzedAt)}` : ''}${rightMeta ? ` · ${rightMeta}` : ''}`;
+      ? `${leftVersionLabel ? tf('旧版 {v}', 'Previous {v}', { v: leftVersionLabel }) : t('旧版本快照', 'Previous Snapshot')}${previousAnalyzedAt ? ` · ${formatTimestamp(previousAnalyzedAt)}` : ''}${leftMeta ? ` · ${leftMeta}` : ''}`
+      : t('旧版本快照（尚未建立上一版）', 'Previous Snapshot (no baseline yet)');
+  const rightHeader = `${rightVersionLabel ? tf('新版 {v}', 'New {v}', { v: rightVersionLabel }) : t('最新版本', 'Latest Version')} · ${fileName}${analyzedAt ? ` · ${formatTimestamp(analyzedAt)}` : ''}${rightMeta ? ` · ${rightMeta}` : ''}`;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -320,7 +335,7 @@ export function SplitDiffViewer({
               onClick={() => setLayout('split')}
             >
               <Columns2 className="size-3.5" />
-              左右
+              {t('左右', 'Split')}
             </Button>
             <Button
               size="xs"
@@ -329,7 +344,7 @@ export function SplitDiffViewer({
               onClick={() => setLayout('unified')}
             >
               <Rows3 className="size-3.5" />
-              合并
+              {t('合并', 'Unified')}
             </Button>
           </div>
 
@@ -340,7 +355,7 @@ export function SplitDiffViewer({
               className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
               onClick={() => setFullContext((v) => !v)}
             >
-              {fullContext ? '全文对照' : '仅看变更'}
+              {fullContext ? t('全文对照', 'Full File') : t('仅看变更', 'Changes Only')}
             </Button>
           )}
 
@@ -358,7 +373,7 @@ export function SplitDiffViewer({
               }}
             >
               <FileDiff className="size-3.5" />
-              {customMode ? '退出粘贴对比' : '粘贴文本对比'}
+              {customMode ? t('退出粘贴对比', 'Exit Paste Diff') : t('粘贴文本对比', 'Paste Diff')}
             </Button>
           )}
 
@@ -368,19 +383,22 @@ export function SplitDiffViewer({
                 size="xs"
                 variant="ghost"
                 className="h-6 w-6 shrink-0 p-0"
-                title="上一处改动"
+                title={t('上一处改动', 'Previous change')}
                 onClick={() => jumpToChange(-1)}
               >
                 <ChevronUp className="size-3.5" />
               </Button>
               <span className="px-1 text-[11px] tabular-nums text-muted-foreground whitespace-nowrap">
-                {Math.min(activeChangeCursor + 1, changeIndices.length)}/{changeIndices.length} 处
+                {tf('{cur}/{total} 处', '{cur}/{total}', {
+                  cur: Math.min(activeChangeCursor + 1, changeIndices.length),
+                  total: changeIndices.length,
+                })}
               </span>
               <Button
                 size="xs"
                 variant="ghost"
                 className="h-6 w-6 shrink-0 p-0"
-                title="下一处改动"
+                title={t('下一处改动', 'Next change')}
                 onClick={() => jumpToChange(1)}
               >
                 <ChevronDown className="size-3.5" />
@@ -395,7 +413,7 @@ export function SplitDiffViewer({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索内容..."
+              placeholder={t('搜索内容...', 'Search content...')}
               className="h-6 pl-7 text-xs"
             />
           </div>
@@ -404,10 +422,10 @@ export function SplitDiffViewer({
             variant={wrap ? 'secondary' : 'ghost'}
             className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
             onClick={() => setWrap((v) => !v)}
-            title="切换自动换行"
+            title={t('切换自动换行', 'Toggle word wrap')}
           >
             <WrapText className="size-3.5" />
-            {wrap ? '换行' : '滚动'}
+            {wrap ? t('换行', 'Wrap') : t('滚动', 'Scroll')}
           </Button>
           <Button
             size="xs"
@@ -420,7 +438,7 @@ export function SplitDiffViewer({
             ) : (
               <Copy className="size-3.5" />
             )}
-            {copied ? '已复制' : '复制'}
+            {copied ? t('已复制', 'Copied') : t('复制', 'Copy')}
           </Button>
         </div>
       </div>
@@ -429,17 +447,25 @@ export function SplitDiffViewer({
       {customMode && (
         <div className="shrink-0 space-y-1.5 border-b bg-muted/20 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>在下方粘贴「参考旧版文本 / 代码」，左右窗口实时高亮对比：</span>
+            <span>
+              {t(
+                '在下方粘贴「参考旧版文本 / 代码」，左右窗口实时高亮对比：',
+                'Paste reference text or code below for a live side-by-side diff:',
+              )}
+            </span>
             {customLeft && (
               <Button size="xs" variant="ghost" className="h-6" onClick={() => setCustomLeft('')}>
-                清空
+                {t('清空', 'Clear')}
               </Button>
             )}
           </div>
           <Textarea
             value={customLeft}
             onChange={(e) => setCustomLeft(e.target.value)}
-            placeholder="粘贴要对比的旧版正文或代码..."
+            placeholder={t(
+              '粘贴要对比的旧版正文或代码...',
+              'Paste previous text or code to compare...',
+            )}
             className="h-24 font-mono text-xs"
           />
         </div>
@@ -449,8 +475,16 @@ export function SplitDiffViewer({
       {!hasPreviousSnapshot && !customMode && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-amber-500/8 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
           <span>
-            当前版本无更早基准可对比，右侧展示完整正文。
-            {onConfigureSharePoint ? ' 配置 SharePoint 后可直接在右侧时间轴点选任意历史版本。' : ''}
+            {t(
+              '当前版本无更早基准可对比，右侧展示完整正文。',
+              'No earlier baseline available for this version — showing full content on the right.',
+            )}
+            {onConfigureSharePoint
+              ? t(
+                  ' 配置 SharePoint 后可直接在右侧时间轴点选任意历史版本。',
+                  ' Configure SharePoint to pick any historical version from the timeline on the right.',
+                )
+              : ''}
           </span>
           {onConfigureSharePoint && (
             <Button
@@ -459,7 +493,7 @@ export function SplitDiffViewer({
               className="h-6 shrink-0 whitespace-nowrap"
               onClick={onConfigureSharePoint}
             >
-              前往配置
+              {t('前往配置', 'Configure')}
             </Button>
           )}
         </div>
@@ -470,12 +504,21 @@ export function SplitDiffViewer({
         <div className="shrink-0 space-y-2 border-b bg-violet-500/[0.06] px-3.5 py-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-violet-900 dark:text-violet-200">
-              检测到 {structuralChanges.length} 项非文本 / 结构变更
-              {addedLines === 0 && removedLines === 0 && '（正文无文本差异）'}
+              {tf(
+                '检测到 {n} 项非文本 / 结构变更',
+                'Detected {n} non-text / structural changes',
+                { n: structuralChanges.length },
+              )}
+              {addedLines === 0 &&
+                removedLines === 0 &&
+                t('（正文无文本差异）', ' (no text differences)')}
             </span>
             {addedLines === 0 && removedLines === 0 && (
               <span className="text-[11px] text-muted-foreground">
-                可在右侧「版本历史」点选其他版本查看正文差异
+                {t(
+                  '可在右侧「版本历史」点选其他版本查看正文差异',
+                  'Select another version in Version History on the right to inspect text changes',
+                )}
               </span>
             )}
           </div>
@@ -488,7 +531,10 @@ export function SplitDiffViewer({
                   className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-violet-500/25 bg-background/90 px-2.5 py-1 text-xs"
                 >
                   <Icon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
-                  <span className="shrink-0 font-medium text-foreground">{item.label}：</span>
+                  <span className="shrink-0 font-medium text-foreground">
+                    {translateStructuralLabel(item, locale)}
+                    {t('：', ':')}
+                  </span>
                   <span className="truncate text-muted-foreground" title={item.detail}>
                     {item.detail}
                   </span>
@@ -506,7 +552,10 @@ export function SplitDiffViewer({
         removedLines === 0 &&
         (!structuralChanges || structuralChanges.length === 0) && (
           <div className="shrink-0 border-b bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
-            当前对比的两个版本正文内容完全一致（0 行变动），可在右侧「版本历史」点选更早版本查看改动。
+            {t(
+              '当前对比的两个版本正文内容完全一致（0 行变动），可在右侧「版本历史」点选更早版本查看改动。',
+              'The two compared versions have identical text content (0 changed lines). Select an earlier version in Version History on the right to inspect changes.',
+            )}
           </div>
         )}
 
@@ -514,7 +563,9 @@ export function SplitDiffViewer({
       <div className="min-h-0 flex-1 overflow-auto bg-card">
         {visibleRows.length === 0 ? (
           <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
-            {query ? '没有匹配该关键词的对比行' : '未检测到正文差异'}
+            {query
+              ? t('没有匹配该关键词的对比行', 'No diff lines match this query')
+              : t('未检测到正文差异', 'No text differences detected')}
           </div>
         ) : layout === 'split' ? (
           <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
@@ -539,7 +590,7 @@ export function SplitDiffViewer({
                       className="border-y bg-sky-500/8 text-center text-[11px] text-sky-700 dark:text-sky-300"
                     >
                       <td colSpan={4} className="px-3 py-1 select-none">
-                        {row.old_text}
+                        {formatHunkText(row.old_text, isEn)}
                       </td>
                     </tr>
                   );
@@ -610,10 +661,12 @@ export function SplitDiffViewer({
           <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
             <thead className="sticky top-0 z-10 border-b bg-muted/90 backdrop-blur">
               <tr className="text-left text-[11px] font-medium text-muted-foreground">
-                <th className="w-12 border-r px-2 py-2 text-right select-none">旧</th>
-                <th className="w-12 border-r px-2 py-2 text-right select-none">新</th>
+                <th className="w-12 border-r px-2 py-2 text-right select-none">{t('旧', 'Old')}</th>
+                <th className="w-12 border-r px-2 py-2 text-right select-none">{t('新', 'New')}</th>
                 <th className="w-7 border-r px-1 py-2 text-center select-none">±</th>
-                <th className="px-3 py-2">合并对比 · {fileName}</th>
+                <th className="px-3 py-2">
+                  {tf('合并对比 · {name}', 'Unified Diff · {name}', { name: fileName })}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -625,7 +678,7 @@ export function SplitDiffViewer({
                       className="border-y bg-sky-500/8 text-center text-[11px] text-sky-700 dark:text-sky-300"
                     >
                       <td colSpan={4} className="px-3 py-1 select-none">
-                        {row.old_text}
+                        {formatHunkText(row.old_text, isEn)}
                       </td>
                     </tr>,
                   ];

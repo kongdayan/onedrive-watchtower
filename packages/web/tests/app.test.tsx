@@ -528,6 +528,16 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(store.getState().app.settingsSection).toBe('sources');
     expect(window.location.pathname).toBe('/settings/sources');
     expect(el.textContent).toContain('立即巡检');
+
+    // Toggle UI language live from Simplified Chinese -> English -> back to Chinese
+    await click('header button[aria-label="切换界面语言"]');
+    expect(el.textContent).toContain('Tag Pulse');
+    expect(el.textContent).toContain('Drive Explorer');
+    expect(el.textContent).toContain('Teams Meetings');
+    expect(el.textContent).toContain('Live Sync');
+    await click('header button[aria-label="Switch language"]');
+    expect(el.textContent).toContain('业务脉搏');
+    expect(el.textContent).toContain('实时同步中');
   } finally {
     await act(async () => root.unmount());
     el.remove();

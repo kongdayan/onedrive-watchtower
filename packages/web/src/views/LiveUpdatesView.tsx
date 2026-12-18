@@ -26,6 +26,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
 import { formatBytes, formatCount, formatTimeShort, canDiff } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 
 const UPDATES_COLUMNS: readonly ResizableColumnDef[] = [
   { key: 'time', defaultWidth: 148, minWidth: 118 },
@@ -37,6 +38,7 @@ const UPDATES_COLUMNS: readonly ResizableColumnDef[] = [
 ];
 export function LiveUpdatesView() {
   const d = useAppDispatch();
+  const { t, tf, actionLabel } = useI18n();
   const {
     items,
     total,
@@ -98,10 +100,18 @@ export function LiveUpdatesView() {
       el.removeEventListener('scroll', check);
     };
   }, [d, hasMore, loadingMore, items.length, failed]);
-  function options(title: string, names: string[], current: string): [string, string][] {
+  function options(
+    title: string,
+    names: string[],
+    current: string,
+    formatLabel: (v: string) => string = (v) => v,
+  ): [string, string][] {
     return [
       ['', title],
-      ...Array.from(new Set([...names, current].filter(Boolean)), (v): [string, string] => [v, v]),
+      ...Array.from(new Set([...names, current].filter(Boolean)), (v): [string, string] => [
+        v,
+        formatLabel(v),
+      ]),
     ];
   }
   return (
@@ -110,59 +120,65 @@ export function LiveUpdatesView() {
         <div className="heading">
           <div className="line">
             <Zap className="size-5 text-blue-500" />
-            <h2>实时更新流</h2>
+            <h2>{t('实时更新流', 'Live Activity Feed')}</h2>
             <Badge variant={connected ? 'success' : 'warning'}>
               <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
-              {connected ? '实时同步' : '同步重连中'}
+              {connected ? t('实时同步', 'Live Sync') : t('同步重连中', 'Reconnecting')}
             </Badge>
             <span className="sub">
-              已加载 {formatCount(items.length)} / {formatCount(total)} 条
+              {tf('已加载 {loaded} / {total} 条', 'Loaded {loaded} / {total}', {
+                loaded: formatCount(items.length),
+                total: formatCount(total),
+              })}
             </span>
           </div>
           <div className="line">
             <Button size="sm" variant="outline" onClick={() => d(markRead())}>
               <CheckCheck />
-              全部已读
+              {t('全部已读', 'Mark All Read')}
             </Button>
           </div>
         </div>
         <div className="line">
           <Choice
-            label="更新人"
+            label={t('更新人', 'Modified by')}
             value={modifiedBy}
             options={options(
-              '全部更新人',
+              t('全部更新人', 'All Members'),
               filterOptions.modifiers.map((m) => m.name),
               modifiedBy,
             )}
             onChange={(v) => d(setFilters({ modifiedBy: v }))}
           />
           <Choice
-            label="操作行为"
+            label={t('操作行为', 'Action')}
             value={action}
             options={options(
-              '全部操作行为',
+              t('全部操作行为', 'All Actions'),
               filterOptions.actions.map((m) => m.name),
               action,
+              actionLabel,
             )}
             onChange={(v) => d(setFilters({ action: v }))}
           />
           <Choice
-            label="业务 Tag"
+            label={t('业务 Tag', 'Tag')}
             value={tag}
-            options={options('全部业务 Tag', availableTags, tag)}
+            options={options(t('全部业务 Tag', 'All Tags'), availableTags, tag, (v) =>
+              v === UNTAGGED_LABEL ? t(UNTAGGED_LABEL, 'Untagged') : v,
+            )}
             onChange={(v) => d(setFilters({ tag: v }))}
           />
           <Segments
             value={watchedOnly ? 'yes' : 'no'}
             options={[
-              ['no', '全部'],
-              ['yes', '仅已关注'],
+              ['no', t('全部', 'All')],
+              ['yes', t('仅已关注', 'Watched Only')],
             ]}
             onChange={(v) => d(setFilters({ watchedOnly: v === 'yes' }))}
           />
           <Button size="sm" variant="ghost" onClick={() => d(setFilters(defaultFilters))}>
-            清空筛选
+            {t('清空筛选', 'Clear Filters')}
           </Button>
         </div>
       </div>
@@ -175,12 +191,12 @@ export function LiveUpdatesView() {
           <TableHeader className="sticky top-0 z-10 bg-muted">
             <TableRow>
               {[
-                ['time', '同步时间', ''],
-                ['action', '操作行为', ''],
-                ['file', '文件与路径', ''],
-                ['modifier', '更新人', ''],
-                ['size', '大小', ''],
-                ['ops', '预览 / 对比', 'text-right'],
+                ['time', t('同步时间', 'Synced At'), ''],
+                ['action', t('操作行为', 'Action'), ''],
+                ['file', t('文件与路径', 'File & Path'), ''],
+                ['modifier', t('更新人', 'Modified By'), ''],
+                ['size', t('大小', 'Size'), ''],
+                ['ops', t('预览 / 对比', 'Preview / Diff'), 'text-right'],
               ].map(([key, h, cls], i, arr) => {
                 const col = columns[i];
                 return (
@@ -201,7 +217,12 @@ export function LiveUpdatesView() {
           </TableHeader>
           <TableBody>
             {items.map((e, i) => {
-              const jump = () => d(e.tombstoned ? toast('该文件已删除') : jumpToItem(e.item_id));
+              const jump = () =>
+                d(
+                  e.tombstoned
+                    ? toast(t('该文件已删除', 'This file has been deleted'))
+                    : jumpToItem(e.item_id),
+                );
               return (
                 <TableRow
                   key={e.id}
@@ -258,8 +279,8 @@ export function LiveUpdatesView() {
                   <TableCell className="text-right">
                     {!e.tombstoned && canDiff(e, limit) && (
                       <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                        <Preview id={e.item_id} path={e.path} label="预览" />
-                        <Diff id={e.item_id} path={e.path} label="对比" />
+                        <Preview id={e.item_id} path={e.path} label={t('预览', 'Preview')} />
+                        <Diff id={e.item_id} path={e.path} label={t('对比', 'Diff')} />
                       </div>
                     )}
                   </TableCell>
@@ -273,14 +294,18 @@ export function LiveUpdatesView() {
             <Button
               onClick={() => (items.length ? d(fetchUpdatesMore()) : d(fetchUpdatesInitial()))}
             >
-              重新加载
+              {t('重新加载', 'Reload')}
             </Button>
           </div>
         ) : !items.length ? (
-          <Empty busy={loading}>暂无匹配更新</Empty>
+          <Empty busy={loading}>{t('暂无匹配更新', 'No matching updates')}</Empty>
         ) : (
           <div className="sub p-4 text-center">
-            {loadingMore ? '正在加载…' : hasMore ? '向下滚动加载更多' : '已显示全部更新'}
+            {loadingMore
+              ? t('正在加载…', 'Loading…')
+              : hasMore
+                ? t('向下滚动加载更多', 'Scroll down to load more')
+                : t('已显示全部更新', 'All updates loaded')}
           </div>
         )}
       </div>

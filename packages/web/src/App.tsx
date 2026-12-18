@@ -6,6 +6,7 @@ import {
   Zap,
   NotebookText,
   FolderTree,
+  Globe,
   Keyboard,
   Star,
   Settings2,
@@ -39,6 +40,7 @@ import { setTagFilter } from './store/watchlistSlice';
 import { groupScopesByDrive } from './lib/drives';
 import { collectTagSuggestions, getTagDotColor } from './lib/tags';
 import { buildAppUrl, parseAppUrl } from './lib/urlState';
+import { formatSharePointStatusMessage, useI18n } from './lib/i18n';
 import { cn, formatBytes, formatCount, formatTimeShort } from './lib/utils';
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
@@ -60,14 +62,14 @@ import { TeamsMeetingsView } from './views/TeamsMeetingsView';
 import { WatchlistView } from './views/WatchlistView';
 import { SettingsView } from './views/SettingsView';
 const pages = {
-  pulse: ['业务脉搏', Activity, TagPulseView],
-  matrix: ['团队热力矩阵', Grid2X2, TeamMatrixView],
-  updates: ['实时更新流', Zap, LiveUpdatesView],
-  digest: ['周报 / 简报', NotebookText, TagDigestView],
-  finder: ['OneDrive 云盘', FolderTree, VirtualFinderView],
-  teams: ['Teams 会议', Video, TeamsMeetingsView],
-  watchlist: ['已关注列表', Star, WatchlistView],
-  settings: ['数据源与配置', Settings2, SettingsView],
+  pulse: ['业务脉搏', 'Tag Pulse', Activity, TagPulseView],
+  matrix: ['团队热力矩阵', 'Team Matrix', Grid2X2, TeamMatrixView],
+  updates: ['实时更新流', 'Live Feed', Zap, LiveUpdatesView],
+  digest: ['周报 / 简报', 'Digest', NotebookText, TagDigestView],
+  finder: ['OneDrive 云盘', 'Drive Explorer', FolderTree, VirtualFinderView],
+  teams: ['Teams 会议', 'Teams Meetings', Video, TeamsMeetingsView],
+  watchlist: ['已关注列表', 'Watchlist', Star, WatchlistView],
+  settings: ['数据源与配置', 'Settings', Settings2, SettingsView],
 } as const;
 
 const GO_CHORDS: Record<string, View> = {
@@ -81,11 +83,11 @@ const GO_CHORDS: Record<string, View> = {
   s: 'settings',
 };
 
-const SETTINGS_TITLES: Record<SettingsSection, string> = {
-  sources: '设置 · 数据源（OneDrive / SharePoint）',
-  teams: '设置 · Teams 会议',
-  automation: '设置 · 推送与自动化',
-  general: '设置 · 系统常规',
+const SETTINGS_TITLES: Record<SettingsSection, [string, string]> = {
+  sources: ['设置 · 数据源（OneDrive / SharePoint）', 'Settings · Sources (OneDrive / SharePoint)'],
+  teams: ['设置 · Teams 会议', 'Settings · Teams Meetings'],
+  automation: ['设置 · 推送与自动化', 'Settings · Automation & Webhooks'],
+  general: ['设置 · 系统常规', 'Settings · General'],
 };
 
 const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
@@ -98,6 +100,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 export function App() {
   const d = useAppDispatch();
+  const { locale, isEn, t, tf, toggleLocale } = useI18n();
   const [collapsed, set] = useState(
     () => typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 1024,
   );
@@ -149,12 +152,13 @@ export function App() {
   );
   const drives = useMemo(() => groupScopesByDrive(scopes), [scopes]);
   const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
-  const [baseTitle, , Page] = pages[activeView];
+  const [baseZh, baseEn, , Page] = pages[activeView];
+  const baseTitle = isEn ? baseEn : baseZh;
   const title =
     activeView === 'finder' && finderActiveTag
-      ? `标签盘 · ${finderActiveTag}`
+      ? tf('标签盘 · {tag}', 'Tag Drive · {tag}', { tag: finderActiveTag })
       : activeView === 'settings'
-        ? SETTINGS_TITLES[settingsSection]
+        ? t(SETTINGS_TITLES[settingsSection][0], SETTINGS_TITLES[settingsSection][1])
         : baseTitle;
   const files = scopes.reduce((n, x) => n + x.total_files, 0);
   const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
@@ -398,10 +402,10 @@ export function App() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
       >
-        跳至正文内容
+        {t('跳至正文内容', 'Skip to main content')}
       </a>
       <aside
-        aria-label="主导航栏"
+        aria-label={t('主导航栏', 'Primary sidebar')}
         className={cn(
           'flex h-full min-h-0 shrink-0 flex-col border-r bg-muted/50 px-2 py-2.5 transition-[width] duration-150',
           collapsed ? 'w-14' : 'w-52',
@@ -418,9 +422,10 @@ export function App() {
           </span>
           {!collapsed && 'Watchtower'}
         </div>
-        <nav aria-label="主功能导航" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-0.5 py-0.5">
+        <nav aria-label={t('主功能导航', 'Main navigation')} className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-0.5 py-0.5">
           {(Object.keys(pages) as View[]).map((k) => {
-            const [name, Icon] = pages[k];
+            const [nameZh, nameEn, Icon] = pages[k];
+            const name = isEn ? nameEn : nameZh;
             const isActive = activeView === k && !(k === 'finder' && finderActiveTag);
             return (
               <div key={k}>
@@ -430,7 +435,7 @@ export function App() {
                     <Separator className="my-2.5" />
                     {!collapsed && (
                       <p className="mx-2 mb-1.5 mt-0.5 text-[11px] font-medium text-muted-foreground">
-                        标签盘
+                        {t('标签盘', 'Tag Drives')}
                       </p>
                     )}
                     <div className="space-y-0.5">
@@ -440,7 +445,15 @@ export function App() {
                           <button
                             key={tag}
                             type="button"
-                            title={collapsed ? `标签盘：${tag}` : `查看「${tag}」下的关注文件夹与关联会议`}
+                            title={
+                              collapsed
+                                ? tf('标签盘：{tag}', 'Tag Drive: {tag}', { tag })
+                                : tf(
+                                    '查看「{tag}」下的关注文件夹与关联会议',
+                                    'View watched folders and meetings under "{tag}"',
+                                    { tag },
+                                  )
+                            }
                             aria-current={tagActive ? 'page' : undefined}
                             onClick={() => navigateTagDrive(tag)}
                             className={cn(
@@ -474,7 +487,9 @@ export function App() {
                           }}
                           className="w-full rounded-lg px-2.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
                         >
-                          查看全部 {sidebarTags.length} 个标签…
+                          {tf('查看全部 {n} 个标签…', 'View all {n} tags…', {
+                            n: sidebarTags.length,
+                          })}
                         </button>
                       )}
                     </div>
@@ -483,7 +498,7 @@ export function App() {
                 {k === 'settings' && <Separator className="my-2.5" />}
                 {!collapsed && (k === 'pulse' || k === 'finder') && (
                   <p className="mx-2 mb-1.5 mt-0.5 text-[11px] font-medium text-muted-foreground">
-                    {k === 'pulse' ? '业务洞察' : '云盘与会议'}
+                    {k === 'pulse' ? t('业务洞察', 'Intelligence') : t('云盘与会议', 'Drives & Meetings')}
                   </p>
                 )}
                 <button
@@ -504,7 +519,10 @@ export function App() {
                         <span className="block truncate">{name}</span>
                         {k === 'finder' && (
                           <p className="mt-0.5 truncate text-[10px] font-normal text-muted-foreground">
-                            {formatCount(files)} 文件 · {formatBytes(bytes)}
+                            {tf('{files} 文件 · {size}', '{files} files · {size}', {
+                              files: formatCount(files),
+                              size: formatBytes(bytes),
+                            })}
                           </p>
                         )}
                       </div>
@@ -518,7 +536,7 @@ export function App() {
                             variant={online ? 'success' : 'secondary'}
                             className="h-5 rounded-full px-1.5 text-[10px]"
                           >
-                            实时
+                            {t('实时', 'LIVE')}
                           </Badge>
                         ))}
                       {k === 'teams' && teamsCount > 0 && (
@@ -543,7 +561,11 @@ export function App() {
                             'size-2 shrink-0 rounded-full',
                             spAlertState === 'expired' ? 'bg-red-500' : 'bg-amber-500',
                           )}
-                          title={sharepointStatus?.message}
+                          title={
+                            sharepointStatus
+                              ? formatSharePointStatusMessage(sharepointStatus, locale)
+                              : undefined
+                          }
                         />
                       )}
                     </>
@@ -558,12 +580,12 @@ export function App() {
             <div className="flex items-center justify-between gap-2 font-medium">
               <span className="flex items-center gap-2">
                 <Database size={14} />
-                云盘概览
+                {t('云盘概览', 'Index Overview')}
               </span>
               <button
                 type="button"
-                aria-label="查看键盘快捷键"
-                title="键盘快捷键指南 (?)"
+                aria-label={t('查看键盘快捷键', 'Keyboard shortcuts')}
+                title={t('键盘快捷键指南 (?)', 'Keyboard shortcuts (?)')}
                 onClick={() => setShortcutsOpen(true)}
                 className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
@@ -571,9 +593,9 @@ export function App() {
               </button>
             </div>
             {[
-              ['已收录项目', formatCount(perf?.indexed_nodes)],
-              ['仅云端', files ? ((100 * cloud) / files).toFixed(1) + '%' : '—'],
-              ['关注项目', formatCount(count)],
+              [t('已收录项目', 'Indexed items'), formatCount(perf?.indexed_nodes)],
+              [t('仅云端', 'Cloud-only'), files ? ((100 * cloud) / files).toFixed(1) + '%' : '—'],
+              [t('关注项目', 'Watched'), formatCount(count)],
             ].map(([key, value]) => (
               <div className="flex justify-between" key={key}>
                 <span className="text-muted-foreground">{key}</span>
@@ -588,8 +610,8 @@ export function App() {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="切换导航"
-            title="展开或收起侧边栏 ([)"
+            aria-label={t('切换导航', 'Toggle sidebar')}
+            title={t('展开或收起侧边栏 ([)', 'Collapse or expand sidebar ([)')}
             onClick={() => set(!collapsed)}
           >
             <PanelLeft />
@@ -603,7 +625,9 @@ export function App() {
             className="mx-auto w-44 justify-start bg-background text-muted-foreground sm:w-64 lg:w-80 xl:w-96"
           >
             <Search />
-            <span className="truncate">搜索云盘文件、Teams 会议…</span>
+            <span className="truncate">
+              {t('搜索云盘文件、Teams 会议…', 'Search cloud files & Teams meetings…')}
+            </span>
             <kbd className="ml-auto hidden sm:inline">⌘ K</kbd>
           </Button>
           <Badge
@@ -611,21 +635,36 @@ export function App() {
             aria-live="polite"
             title={
               !sseConnected
-                ? '实时同步通道已断开，正在尝试重连'
+                ? t('实时同步通道已断开，正在尝试重连', 'Live sync disconnected — reconnecting')
                 : online
-                  ? '云盘与 Teams 实时同步通道正常'
-                  : '同步服务连接中，等待本地同步信号'
+                  ? t('云盘与 Teams 实时同步通道正常', 'Cloud drives & Teams live sync healthy')
+                  : t('同步服务连接中，等待本地同步信号', 'Connecting to local watcher')
             }
             variant={!sseConnected ? 'destructive' : online ? 'success' : 'warning'}
           >
             <span className="size-1.5 rounded-full bg-current" />
-            {!sseConnected ? '同步已断开' : online ? '实时同步中' : '同步连接中'}
+            {!sseConnected
+              ? t('同步已断开', 'Offline')
+              : online
+                ? t('实时同步中', 'Live Sync')
+                : t('同步连接中', 'Connecting')}
           </Badge>
           <Button
             variant="ghost"
+            size="xs"
+            aria-label={t('切换界面语言', 'Switch language')}
+            title={t('切换为 English', 'Switch to 简体中文')}
+            onClick={toggleLocale}
+            className="h-7 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <Globe className="size-3.5" />
+            <span>{isEn ? '中文' : 'EN'}</span>
+          </Button>
+          <Button
+            variant="ghost"
             size="icon"
-            aria-label="快捷键指南"
-            title="键盘快捷键 (?)"
+            aria-label={t('快捷键指南', 'Keyboard shortcuts')}
+            title={t('键盘快捷键 (?)', 'Keyboard shortcuts (?)')}
             onClick={() => setShortcutsOpen(true)}
           >
             <Keyboard className="size-4" />
@@ -645,12 +684,16 @@ export function App() {
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <AlertTriangle className="size-3.5 shrink-0" />
               <span className="shrink-0 font-semibold">
-                {spAlertState === 'expired' ? 'SharePoint 登录态已过期' : 'SharePoint 登录态即将过期'}
+                {spAlertState === 'expired'
+                  ? t('SharePoint 登录态已过期', 'SharePoint Session Expired')
+                  : t('SharePoint 登录态即将过期', 'SharePoint Session Expiring Soon')}
               </span>
-              <span className="min-w-0 truncate opacity-90">{sharepointStatus.message}</span>
+              <span className="min-w-0 truncate opacity-90">
+                {formatSharePointStatusMessage(sharepointStatus, locale)}
+              </span>
               {sharepointStatus.expires_at && (
                 <span className="hidden shrink-0 opacity-75 sm:inline">
-                  · 到期 {formatTimeShort(sharepointStatus.expires_at)}
+                  · {t('到期', 'Expires')} {formatTimeShort(sharepointStatus.expires_at)}
                 </span>
               )}
             </div>
@@ -667,13 +710,13 @@ export function App() {
                   d(openSettings('sources'));
                 }}
               >
-                前往更新 Cookie
+                {t('前往更新 Cookie', 'Update Cookie')}
               </Button>
               <Button
                 type="button"
                 size="icon"
                 variant="ghost"
-                aria-label="忽略 SharePoint 提醒"
+                aria-label={t('忽略 SharePoint 提醒', 'Dismiss SharePoint alert')}
                 className="size-6 opacity-70 hover:opacity-100"
                 onClick={() => d(dismissSharePointBanner())}
               >
@@ -697,9 +740,12 @@ export function App() {
           aria-live="polite"
           className="pointer-events-none fixed bottom-5 left-1/2 z-[65] -translate-x-1/2 rounded-full border bg-popover/95 px-4 py-1.5 text-xs shadow-lg backdrop-blur"
         >
-          <span className="font-medium text-primary">G</span> + 按键跳转：
+          <span className="font-medium text-primary">G</span> {t('+ 按键跳转：', '+ key to jump:')}
           <span className="ml-1.5 text-muted-foreground">
-            P 脉搏 · M 矩阵 · U 更新流 · D 周报 · F 云盘 · T 会议 · W 关注 · S 配置
+            {t(
+              'P 脉搏 · M 矩阵 · U 更新流 · D 周报 · F 云盘 · T 会议 · W 关注 · S 配置',
+              'P Pulse · M Matrix · U Feed · D Digest · F Drive · T Meetings · W Watchlist · S Settings',
+            )}
           </span>
         </div>
       )}

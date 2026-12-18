@@ -27,6 +27,7 @@ import {
   TableBody,
 } from '@/components/ui/table';
 import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
+import { useI18n } from '@/lib/i18n';
 import { formatBytes, formatCount } from '@/lib/utils';
 
 const WATCHLIST_COLUMNS: readonly ResizableColumnDef[] = [
@@ -39,6 +40,7 @@ const WATCHLIST_COLUMNS: readonly ResizableColumnDef[] = [
 
 export function WatchlistView() {
   const d = useAppDispatch();
+  const { t, tf } = useI18n();
   const { items, tagFilter, ready } = useAppSelector((s) => s.watchlist);
   const [target, set] = useState<WatchItem>();
   const { columns, minTableWidth, setColumnWidth, resetColumn } = useResizableColumns(
@@ -89,39 +91,49 @@ export function WatchlistView() {
     return () => window.removeEventListener('keydown', onKey);
   }, [goLiveUpdates]);
 
+  const displayTag = (tag: string) =>
+    tag === UNTAGGED_LABEL ? t(UNTAGGED_LABEL, 'Untagged') : tag;
+
   return (
     <div className="page">
       <div className="heading">
-        <h2>已关注列表 · {filtered.length}</h2>
+        <h2>{tf('已关注列表 · {count}', 'Watchlist · {count}', { count: filtered.length })}</h2>
         <div className="line">
           <Button
             size="sm"
             variant="outline"
             onClick={() => goLiveUpdates()}
-            title="快捷键 U：直接前往实时更新流（自动带入当前筛选 Tag）"
+            title={t(
+              '快捷键 U：直接前往实时更新流（自动带入当前筛选 Tag）',
+              'Shortcut U: Jump to Live Feed with the active tag filter',
+            )}
           >
             <Zap className="size-3.5 text-blue-500" />
-            {tagFilter ? `查看「${tagFilter}」更新流` : '查看已关注更新流'}
+            {tagFilter
+              ? tf('查看「{tag}」更新流', 'View "{tag}" Live Feed', {
+                  tag: displayTag(tagFilter),
+                })
+              : t('查看已关注更新流', 'View Watched Feed')}
             <kbd className="ml-1 rounded border bg-muted px-1 py-px font-mono text-[10px] text-muted-foreground">
               U
             </kbd>
           </Button>
           <Button size="sm" onClick={() => d(setActiveView('finder'))}>
             <FolderPlus className="size-3.5" />
-            去云盘添加关注
+            {t('去云盘添加关注', 'Add from Drive')}
           </Button>
         </div>
       </div>
       <div className="line">
-        {['', ...tags].map((t) => (
+        {['', ...tags].map((tag) => (
           <Button
             className="max-w-full rounded-full"
-            key={t}
+            key={tag}
             size="sm"
-            variant={t === tagFilter ? 'default' : 'outline'}
-            onClick={() => d(setTagFilter(t))}
+            variant={tag === tagFilter ? 'default' : 'outline'}
+            onClick={() => d(setTagFilter(tag))}
           >
-            <span className="truncate">{t || '全部'}</span>
+            <span className="truncate">{tag ? displayTag(tag) : t('全部', 'All')}</span>
           </Button>
         ))}
       </div>
@@ -131,11 +143,11 @@ export function WatchlistView() {
           <TableHeader>
             <TableRow>
               {[
-                ['name', '名称与路径', ''],
-                ['tags', 'Tag 与备注', ''],
-                ['silent', '静默告警', ''],
-                ['stats', '体积 / 近 7 天', ''],
-                ['ops', '操作', 'text-right'],
+                ['name', t('名称与路径', 'Name & Path'), ''],
+                ['tags', t('Tag 与备注', 'Tags & Notes'), ''],
+                ['silent', t('静默告警', 'Silent Alert'), ''],
+                ['stats', t('体积 / 近 7 天', 'Size / Last 7d'), ''],
+                ['ops', t('操作', 'Actions'), 'text-right'],
               ].map(([key, label, cls], idx, arr) => {
                 const col = columns[idx];
                 return (
@@ -173,7 +185,7 @@ export function WatchlistView() {
                     <Tags tags={w.tags} />
                   ) : (
                     <Badge variant="outline" className="text-muted-foreground">
-                      {UNTAGGED_LABEL}
+                      {t(UNTAGGED_LABEL, 'Untagged')}
                     </Badge>
                   )}
                   <p className="sub mt-1 truncate" title={w.description}>
@@ -182,15 +194,21 @@ export function WatchlistView() {
                 </TableCell>
                 <TableCell>
                   {w.silent_days > 0 ? (
-                    <span>{w.silent_days} 天无更新告警</span>
+                    <span>
+                      {tf('{days} 天无更新告警', 'Alert after {days}d silent', {
+                        days: w.silent_days,
+                      })}
+                    </span>
                   ) : (
-                    <span className="sub">已关闭</span>
+                    <span className="sub">{t('已关闭', 'Off')}</span>
                   )}
                 </TableCell>
                 <TableCell>
                   {formatBytes(w.size ?? 0)}
                   <p className="sub mt-1">
-                    近 7 天 {formatCount(w.recent_7d_count ?? w.update_count)} 次变动
+                    {tf('近 7 天 {count} 次变动', '{count} changes in 7d', {
+                      count: formatCount(w.recent_7d_count ?? w.update_count),
+                    })}
                   </p>
                 </TableCell>
                 <TableCell>
@@ -200,17 +218,19 @@ export function WatchlistView() {
                       variant="ghost"
                       title={
                         w.tags[0]
-                          ? `前往实时更新流查看「${w.tags[0]}」动态`
-                          : '前往实时更新流查看已关注动态'
+                          ? tf('前往实时更新流查看「{tag}」动态', 'View "{tag}" activity in Live Feed', {
+                              tag: w.tags[0],
+                            })
+                          : t('前往实时更新流查看已关注动态', 'View watched activity in Live Feed')
                       }
                       onClick={() => goLiveUpdates(w.tags[0] ?? '')}
                     >
                       <Zap className="size-3 text-blue-500" />
-                      动态
+                      {t('动态', 'Feed')}
                     </Button>
                     <Jump id={w.item_id} />
                     <Button size="xs" variant="ghost" onClick={() => d(openWatch(w))}>
-                      编辑
+                      {t('编辑', 'Edit')}
                     </Button>
                     <Button
                       size="xs"
@@ -218,7 +238,7 @@ export function WatchlistView() {
                       className="text-red-500"
                       onClick={() => set(w)}
                     >
-                      取消关注
+                      {t('取消关注', 'Unwatch')}
                     </Button>
                   </div>
                 </TableCell>
@@ -229,22 +249,26 @@ export function WatchlistView() {
         {!filtered.length && (
           <Empty>
             {ready ? (
-              '没有匹配的关注项目'
+              t('没有匹配的关注项目', 'No matching watched items')
             ) : (
-              <Button onClick={() => d(fetchWatchlist())}>重新加载</Button>
+              <Button onClick={() => d(fetchWatchlist())}>{t('重新加载', 'Reload')}</Button>
             )}
           </Empty>
         )}
       </Card>
       <Dialog open={!!target} onOpenChange={() => set(undefined)}>
         <DialogContent>
-          <DialogTitle>取消关注？</DialogTitle>
+          <DialogTitle>{t('取消关注？', 'Unwatch item?')}</DialogTitle>
           <DialogDescription>
-            取消后将停止接收「{target?.name}」的更新提醒。云盘内容会保留。
+            {tf(
+              '取消后将停止接收「{name}」的更新提醒。云盘内容会保留。',
+              'You will stop receiving update alerts for "{name}". Your cloud files remain untouched.',
+              { name: target?.name ?? '' },
+            )}
           </DialogDescription>
           <DialogFooter>
             <Button variant="outline" onClick={() => set(undefined)}>
-              保留
+              {t('保留', 'Keep')}
             </Button>
             <Button
               variant="destructive"
@@ -253,7 +277,7 @@ export function WatchlistView() {
                 set(undefined);
               }}
             >
-              取消关注
+              {t('取消关注', 'Unwatch')}
             </Button>
           </DialogFooter>
         </DialogContent>

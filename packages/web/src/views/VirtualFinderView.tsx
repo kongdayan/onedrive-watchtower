@@ -42,12 +42,14 @@ import { Badge } from '@/components/ui/badge';
 import { groupScopesByDrive } from '@/lib/drives';
 import { getTagDotColor } from '@/lib/tags';
 import { buildShareableUrl } from '@/lib/urlState';
+import { useI18n } from '@/lib/i18n';
 import { cn, formatBytes, formatTimestamp, formatTimeShort, formatCount, canDiff } from '@/lib/utils';
 
 const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
 
 function Inspector({ item }: { item: TreeItem }) {
   const d = useAppDispatch();
+  const { t, tf } = useI18n();
   const watch = useAppSelector((s) => s.watchlist.items.find((w) => w.item_id === item.id));
   const inherited = useAppSelector((s) => s.finder.inheritedWatches);
   const settings = useAppSelector((s) => s.settings.settings);
@@ -60,27 +62,40 @@ function Inspector({ item }: { item: TreeItem }) {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
-      d(toast(kind === 'link' ? '已复制目录直达链接' : '已复制完整云盘路径'));
+      d(
+        toast(
+          kind === 'link'
+            ? t('已复制目录直达链接', 'Copied direct link')
+            : t('已复制完整云盘路径', 'Copied full cloud path'),
+        ),
+      );
       setTimeout(() => setCopied(null), 1800);
     } catch {
-      d(toast('复制失败，请手动复制浏览器地址栏链接'));
+      d(
+        toast(
+          t(
+            '复制失败，请手动复制浏览器地址栏链接',
+            'Copy failed — please copy the URL from the address bar',
+          ),
+        ),
+      );
     }
   }
   const fields = [
-    ['大小', formatBytes(item.size)],
+    [t('大小', 'Size'), formatBytes(item.size)],
     ...(item.is_folder
       ? [
-          ['直接子项', formatCount(item.direct_children)],
-          ['递归文件', formatCount(item.total_files)],
-          ['递归文件夹', formatCount(item.total_folders)],
-          ['仅云端文件', formatCount(item.cloud_only_files)],
+          [t('直接子项', 'Direct items'), formatCount(item.direct_children)],
+          [t('递归文件', 'Total files'), formatCount(item.total_files)],
+          [t('递归文件夹', 'Total folders'), formatCount(item.total_folders)],
+          [t('仅云端文件', 'Cloud-only files'), formatCount(item.cloud_only_files)],
         ]
       : []),
-    ['更新人', item.modified_by],
-    ['创建人', item.created_by],
-    ['修改时间', formatTimestamp(item.mtime)],
-    ['创建时间', formatTimestamp(item.ctime)],
-    ['内容哈希', item.content_hash],
+    [t('更新人', 'Modified by'), item.modified_by],
+    [t('创建人', 'Created by'), item.created_by],
+    [t('修改时间', 'Modified'), formatTimestamp(item.mtime)],
+    [t('创建时间', 'Created'), formatTimestamp(item.ctime)],
+    [t('内容哈希', 'Content Hash'), item.content_hash],
     ['eTag', item.etag],
   ];
   return (
@@ -90,17 +105,19 @@ function Inspector({ item }: { item: TreeItem }) {
         <h3 className="break-all">{item.name}</h3>
       </div>
       <div className="line">
-        <Badge variant="outline">{item.is_folder ? '文件夹' : item.ext || '文件'}</Badge>
+        <Badge variant="outline">
+          {item.is_folder ? t('文件夹', 'Folder') : item.ext || t('文件', 'File')}
+        </Badge>
         {!item.is_folder &&
           (item.materialized ? (
-            <Badge variant="success" title="本地已同步（可离线访问）">
+            <Badge variant="success" title={t('本地已同步（可离线访问）', 'Synced locally (available offline)')}>
               <CheckCircle2 size={13} />
-              本地已同步
+              {t('本地已同步', 'Cached')}
             </Badge>
           ) : (
-            <Badge variant="info" title="仅在线可用（未占本地空间）">
+            <Badge variant="info" title={t('仅在线可用（未占本地空间）', 'Online-only (no local disk usage)')}>
               <Cloud size={13} />
-              仅在线可用
+              {t('仅在线可用', 'Cloud-only')}
             </Badge>
           ))}
       </div>
@@ -111,7 +128,11 @@ function Inspector({ item }: { item: TreeItem }) {
         }
       >
         <Star className={watch ? 'fill-amber-400 text-amber-400' : ''} />
-        {watch ? '编辑关注与 Tag' : item.is_folder ? '关注文件夹并打 Tag' : '关注文件并打 Tag'}
+        {watch
+          ? t('编辑关注与 Tag', 'Edit Watch & Tags')
+          : item.is_folder
+            ? t('关注文件夹并打 Tag', 'Watch & Tag Folder')
+            : t('关注文件并打 Tag', 'Watch & Tag File')}
       </Button>
       {watch && (
         <div className="space-y-2">
@@ -127,7 +148,7 @@ function Inspector({ item }: { item: TreeItem }) {
             onClick={() => d(openPreview(item.id))}
           >
             <Eye className="size-3.5" />
-            页面预览
+            {t('页面预览', 'Preview')}
           </Button>
           <Button
             className="h-9 shrink-0 whitespace-nowrap px-2 text-xs"
@@ -135,7 +156,7 @@ function Inspector({ item }: { item: TreeItem }) {
             onClick={() => d(openDiff(item.id))}
           >
             <Columns2 className="size-3.5" />
-            左右对比
+            {t('左右对比', 'Diff')}
           </Button>
         </div>
       )}
@@ -145,14 +166,17 @@ function Inspector({ item }: { item: TreeItem }) {
           className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
           variant="outline"
           onClick={() => void copy('link')}
-          title="复制 Watchtower 直达链接，发给同事即可直达此位置"
+          title={t(
+            '复制 Watchtower 直达链接，发给同事即可直达此位置',
+            'Copy a direct Watchtower link to share this location',
+          )}
         >
           {copied === 'link' ? (
             <Check className="size-3.5 text-emerald-600" />
           ) : (
             <Link2 className="size-3.5" />
           )}
-          {copied === 'link' ? '已复制链接' : '复制直达链接'}
+          {copied === 'link' ? t('已复制链接', 'Link Copied') : t('复制直达链接', 'Copy Direct Link')}
         </Button>
         <Button
           type="button"
@@ -166,20 +190,22 @@ function Inspector({ item }: { item: TreeItem }) {
           ) : (
             <Copy className="size-3.5" />
           )}
-          {copied === 'path' ? '已复制路径' : '复制路径'}
+          {copied === 'path' ? t('已复制路径', 'Path Copied') : t('复制路径', 'Copy Path')}
         </Button>
       </div>
       <dl className="space-y-3 border-t pt-4 text-xs">
         {fields.map(([k, v]) => (
           <div className="flex gap-3" key={k}>
-            <dt className="w-16 shrink-0 text-muted-foreground">{k}</dt>
+            <dt className="w-20 shrink-0 text-muted-foreground">{k}</dt>
             <dd className="min-w-0 flex-1 break-all text-right">{v || '—'}</dd>
           </div>
         ))}
       </dl>
       {inherited.map((w) => (
         <div className="space-y-1 border-t pt-3" key={w.id}>
-          <p className="sub break-all">继承关注 · {w.name}</p>
+          <p className="sub break-all">
+            {tf('继承关注 · {name}', 'Inherited watch · {name}', { name: w.name })}
+          </p>
           <Tags tags={w.tags} />
         </div>
       ))}
@@ -199,6 +225,7 @@ function MillerColumn({
   maxDiffMb?: number;
 }) {
   const d = useAppDispatch();
+  const { t, tf } = useI18n();
   const [width, resize] = useState(242);
   const [top, scroll] = useState(0);
   const [height, setHeight] = useState(800);
@@ -248,7 +275,15 @@ function MillerColumn({
               onDoubleClick={() => {
                 if (item.is_folder) return;
                 if (canDiff(item, maxDiffMb)) d(openDiff(item.id));
-                else d(toast('该文件类型或大小暂不支持在线预览/对比'));
+                else
+                  d(
+                    toast(
+                      t(
+                        '该文件类型或大小暂不支持在线预览/对比',
+                        'Online preview/diff is not supported for this file type or size',
+                      ),
+                    ),
+                  );
               }}
             >
               <FileIcon folder={item.is_folder} />
@@ -257,18 +292,24 @@ function MillerColumn({
               {item.is_folder ? (
                 <ChevronRight size={13} />
               ) : item.materialized ? (
-                <span title="本地已同步（可离线访问）" className="inline-flex shrink-0">
+                <span
+                  title={t('本地已同步（可离线访问）', 'Synced locally (available offline)')}
+                  className="inline-flex shrink-0"
+                >
                   <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />
                 </span>
               ) : (
-                <span title="仅在线可用（未占本地空间）" className="inline-flex shrink-0">
+                <span
+                  title={t('仅在线可用（未占本地空间）', 'Online-only (no local disk usage)')}
+                  className="inline-flex shrink-0"
+                >
                   <Cloud size={13} className="text-sky-500/85" />
                 </span>
               )}
             </button>
           ))}
         </div>
-        {!c.items.length && <p className="sub p-4">没有匹配的项目</p>}
+        {!c.items.length && <p className="sub p-4">{t('没有匹配的项目', 'No matching items')}</p>}
         {c.more && (
           <Button
             size="sm"
@@ -277,14 +318,17 @@ function MillerColumn({
             disabled={!!c.pending}
             onClick={() => d(loadMore(index))}
           >
-            加载更多 · {c.offset} / {c.total}
+            {tf('加载更多 · {offset} / {total}', 'Load more · {offset} / {total}', {
+              offset: c.offset,
+              total: c.total,
+            })}
           </Button>
         )}
       </div>
       <div
         role="separator"
         aria-orientation="vertical"
-        title="拖动调整列宽"
+        title={t('拖动调整列宽', 'Drag to resize column')}
         className="group/colresizer absolute inset-y-0 -right-1.5 z-10 flex w-3 cursor-col-resize touch-none items-stretch justify-center"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -302,6 +346,7 @@ function MillerColumn({
 }
 export function VirtualFinderView() {
   const d = useAppDispatch();
+  const { t, tf } = useI18n();
   const {
     columns,
     activeSourceId,
@@ -326,7 +371,7 @@ export function VirtualFinderView() {
     () =>
       activeTag
         ? teamsItems.filter((m) =>
-            (m.tags ?? []).some((t) => t.toLowerCase() === activeTag.toLowerCase()),
+            (m.tags ?? []).some((tag) => tag.toLowerCase() === activeTag.toLowerCase()),
           )
         : [],
     [activeTag, teamsItems],
@@ -403,7 +448,7 @@ export function VirtualFinderView() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
                 <span className={cn('size-2 rounded-full', getTagDotColor(activeTag))} />
-                标签盘 · {activeTag}
+                {tf('标签盘 · {tag}', 'Tag Drive · {tag}', { tag: activeTag })}
               </span>
               <Button
                 size="sm"
@@ -414,7 +459,7 @@ export function VirtualFinderView() {
                 }}
               >
                 <Zap className="size-3.5 text-blue-500" />
-                查看更新流
+                {t('查看更新流', 'View Live Feed')}
               </Button>
               <Button
                 size="sm"
@@ -425,7 +470,7 @@ export function VirtualFinderView() {
                 }}
               >
                 <Star className="size-3.5 text-amber-500" />
-                管理关注
+                {t('管理关注', 'Manage Watchlist')}
               </Button>
               {drive && (
                 <Button
@@ -442,7 +487,7 @@ export function VirtualFinderView() {
                   }
                 >
                   <HardDrive className="size-3.5" />
-                  返回云盘
+                  {t('返回云盘', 'Back to Drive')}
                 </Button>
               )}
             </div>
@@ -468,16 +513,16 @@ export function VirtualFinderView() {
           )}
           <div className="line">
             <Choice
-              label="排序"
+              label={t('排序', 'Sort')}
               width="w-32"
               value={sort + order}
               options={[
-                ['nameasc', '名称 A–Z'],
-                ['namedesc', '名称 Z–A'],
-                ['mtimedesc', '最近修改'],
-                ['mtimeasc', '最早修改'],
-                ['sizedesc', '从大到小'],
-                ['sizeasc', '从小到大'],
+                ['nameasc', t('名称 A–Z', 'Name A–Z')],
+                ['namedesc', t('名称 Z–A', 'Name Z–A')],
+                ['mtimedesc', t('最近修改', 'Newest first')],
+                ['mtimeasc', t('最早修改', 'Oldest first')],
+                ['sizedesc', t('从大到小', 'Largest first')],
+                ['sizeasc', t('从小到大', 'Smallest first')],
               ]}
               onChange={(v) => {
                 const nextOrder = v.endsWith('asc') ? 'asc' : 'desc';
@@ -492,7 +537,7 @@ export function VirtualFinderView() {
               }
             >
               <Clock />
-              最近 72h
+              {t('最近 72h', 'Last 72h')}
             </Button>
             <Button
               size="sm"
@@ -502,12 +547,12 @@ export function VirtualFinderView() {
               }
             >
               <Database />
-              大文件 &gt;50MB
+              {t('大文件 >50MB', 'Large >50MB')}
             </Button>
             {smartMode && (
               <Button size="sm" variant="outline" onClick={() => d(setSearchQuery(''))}>
                 <X className="size-3.5" />
-                返回云盘目录
+                {t('返回云盘目录', 'Back to Drive')}
               </Button>
             )}
             {loading && <LoaderCircle className="size-4 animate-spin" />}
@@ -518,7 +563,9 @@ export function VirtualFinderView() {
         <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b bg-muted/25 px-4 py-2 text-xs">
           <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-muted-foreground">
             <Video className="size-3.5 text-violet-500" />
-            关联 Teams 会议 ({taggedMeetings.length})
+            {tf('关联 Teams 会议 ({count})', 'Related Teams Meetings ({count})', {
+              count: taggedMeetings.length,
+            })}
           </span>
           <div className="flex items-center gap-1.5">
             {taggedMeetings.slice(0, 8).map((m) => (
@@ -547,7 +594,7 @@ export function VirtualFinderView() {
                 className="shrink-0"
                 onClick={() => d(setActiveView('teams'))}
               >
-                全部 {taggedMeetings.length} 场 →
+                {tf('全部 {count} 场 →', 'All {count} →', { count: taggedMeetings.length })}
               </Button>
             )}
           </div>
@@ -571,7 +618,15 @@ export function VirtualFinderView() {
               onDoubleClick={() => {
                 if (i.is_folder) return;
                 if (canDiff(i, maxDiffMb)) d(openDiff(i.id));
-                else d(toast('该文件类型或大小暂不支持在线预览/对比'));
+                else
+                  d(
+                    toast(
+                      t(
+                        '该文件类型或大小暂不支持在线预览/对比',
+                        'Online preview/diff is not supported for this file type or size',
+                      ),
+                    ),
+                  );
               }}
             >
               <FileIcon folder={i.is_folder} />
@@ -582,25 +637,31 @@ export function VirtualFinderView() {
               {watched.has(i.id) && <span className="text-amber-500">★</span>}
               {!i.is_folder &&
                 (i.materialized ? (
-                  <span title="本地已同步（可离线访问）" className="inline-flex shrink-0">
+                  <span
+                    title={t('本地已同步（可离线访问）', 'Synced locally (available offline)')}
+                    className="inline-flex shrink-0"
+                  >
                     <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
                   </span>
                 ) : (
-                  <span title="仅在线可用（未占本地空间）" className="inline-flex shrink-0">
+                  <span
+                    title={t('仅在线可用（未占本地空间）', 'Online-only (no local disk usage)')}
+                    className="inline-flex shrink-0"
+                  >
                     <Cloud size={14} className="text-sky-500/85" />
                   </span>
                 ))}
               {!i.is_folder && canDiff(i, maxDiffMb) && (
                 <div className="flex items-center gap-1 whitespace-nowrap">
-                  <Preview id={i.id} label="预览" />
-                  <Diff id={i.id} label="对比" />
+                  <Preview id={i.id} label={t('预览', 'Preview')} />
+                  <Diff id={i.id} label={t('对比', 'Diff')} />
                 </div>
               )}
               <span className="sub shrink-0">{formatBytes(i.size)}</span>
               <ChevronRight size={14} />
             </div>
           ))}
-          {!searchResults.length && <Empty busy={loading}>暂无结果</Empty>}
+          {!searchResults.length && <Empty busy={loading}>{t('暂无结果', 'No results')}</Empty>}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 bg-card">
@@ -634,10 +695,12 @@ export function VirtualFinderView() {
                         )
                       }
                     >
-                      重新打开目录
+                      {t('重新打开目录', 'Reopen folder')}
                     </Button>
                   ) : (
-                    <Button onClick={() => d(openSettings('sources'))}>配置云盘数据源</Button>
+                    <Button onClick={() => d(openSettings('sources'))}>
+                      {t('配置云盘数据源', 'Configure Drive Sources')}
+                    </Button>
                   )}
                 </Empty>
               </div>
@@ -651,11 +714,23 @@ export function VirtualFinderView() {
                 <Empty>
                   {activeTag
                     ? columns[0]?.total
-                      ? `点击左侧「${activeTag}」标签下的文件夹展开浏览`
+                      ? tf(
+                          '点击左侧「{tag}」标签下的文件夹展开浏览',
+                          'Select a folder under "{tag}" on the left to browse',
+                          { tag: activeTag },
+                        )
                       : taggedMeetings.length > 0
-                        ? `「${activeTag}」当前关联了 ${taggedMeetings.length} 场 Teams 会议，点击上方会议胶囊即可查看逐字稿与结论`
-                        : `「${activeTag}」暂无已关注的云盘目录`
-                    : '选择文件或文件夹查看详情'}
+                        ? tf(
+                            '「{tag}」当前关联了 {count} 场 Teams 会议，点击上方会议胶囊即可查看逐字稿与结论',
+                            '"{tag}" is linked to {count} Teams meeting(s) — click a meeting pill above to inspect transcripts & insights',
+                            { tag: activeTag, count: taggedMeetings.length },
+                          )
+                        : tf(
+                            '「{tag}」暂无已关注的云盘目录',
+                            'No watched folders under "{tag}" yet',
+                            { tag: activeTag },
+                          )
+                    : t('选择文件或文件夹查看详情', 'Select a file or folder to inspect details')}
                 </Empty>
               </div>
             )}
@@ -665,15 +740,34 @@ export function VirtualFinderView() {
       <footer className="flex h-9 shrink-0 items-center gap-3 border-t px-4 text-xs">
         <p className="flex-1 truncate" title={path.join('/')}>
           {smartMode
-            ? '筛选结果 · ' + searchResults.length + ' 项'
+            ? tf('筛选结果 · {count} 项', 'Filtered · {count} items', {
+                count: searchResults.length,
+              })
             : activeTag
-              ? ['标签盘 · ' + activeTag, ...path].join(' / ')
+              ? [tf('标签盘 · {tag}', 'Tag Drive · {tag}', { tag: activeTag }), ...path].join(
+                  ' / ',
+                )
               : [drive?.label, ...path].join(' / ')}
         </p>
         <span className="sub">
           {activeTag
-            ? `标签盘 · ${formatCount(columns[0]?.total ?? 0)} 个关注目录${taggedMeetings.length ? ` · ${taggedMeetings.length} 场关联会议` : ''}`
-            : `${drive?.label ?? 'OneDrive 云盘'} · ${formatCount(drive?.total_files)} 个文件 · ${formatBytes(drive?.total_size ?? 0)}`}
+            ? taggedMeetings.length
+              ? tf(
+                  '标签盘 · {folders} 个关注目录 · {meetings} 场关联会议',
+                  'Tag Drive · {folders} watched folders · {meetings} linked meetings',
+                  {
+                    folders: formatCount(columns[0]?.total ?? 0),
+                    meetings: taggedMeetings.length,
+                  },
+                )
+              : tf('标签盘 · {folders} 个关注目录', 'Tag Drive · {folders} watched folders', {
+                  folders: formatCount(columns[0]?.total ?? 0),
+                })
+            : tf('{label} · {files} 个文件 · {size}', '{label} · {files} files · {size}', {
+                label: drive?.label ?? t('OneDrive 云盘', 'Drive Explorer'),
+                files: formatCount(drive?.total_files),
+                size: formatBytes(drive?.total_size ?? 0),
+              })}
         </span>
       </footer>
     </div>

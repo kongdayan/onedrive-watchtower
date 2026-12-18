@@ -24,6 +24,7 @@ import {
   type DiffModalTab,
 } from '@/store/appSlice';
 import { buildShareableUrl } from '@/lib/urlState';
+import { useI18n } from '@/lib/i18n';
 import { cn, formatBytes } from '@/lib/utils';
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
@@ -47,6 +48,7 @@ function Content({
   onToggleExpand: () => void;
 }) {
   const dispatch = useAppDispatch();
+  const { t, tf } = useI18n();
   const [meta, setMeta] = useState<DiffMetaResponse>();
   const [diffResult, setDiffResult] = useState<DocDiffResult | null>(null);
   const [previewResult, setPreviewResult] = useState<DocPreviewResult | null>(null);
@@ -194,7 +196,8 @@ function Content({
   }, [initialTab]);
 
   const item = meta?.item;
-  const displayName = diffResult?.name ?? previewResult?.name ?? item?.name ?? '文档对比与预览';
+  const displayName =
+    diffResult?.name ?? previewResult?.name ?? item?.name ?? t('文档对比与预览', 'Document Diff & Preview');
   const displayPath = diffResult?.path ?? previewResult?.path ?? item?.path ?? '';
   const displayExt = diffResult?.ext ?? previewResult?.ext ?? item?.ext ?? '';
   const displaySize = diffResult?.size ?? previewResult?.size ?? item?.size ?? 0;
@@ -216,10 +219,19 @@ function Content({
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
-      dispatch(toast('已复制直达链接（含完整云盘路径）'));
+      dispatch(
+        toast(t('已复制直达链接（含完整云盘路径）', 'Direct link copied (with full cloud path)')),
+      );
       setTimeout(() => setCopiedLink(false), 1800);
     } catch {
-      dispatch(toast('复制失败，可直接复制浏览器地址栏链接'));
+      dispatch(
+        toast(
+          t(
+            '复制失败，可直接复制浏览器地址栏链接',
+            'Copy failed — copy the URL directly from your browser address bar',
+          ),
+        ),
+      );
     }
   }
 
@@ -349,7 +361,13 @@ function Content({
               activeDiff.removedLines === 0 &&
               (activeDiff.structuralChanges?.length ?? 0) > 0 && (
                 <Badge variant="purple" className="h-5 px-2 text-[11px] whitespace-nowrap">
-                  {activeDiff.structuralChanges!.length} 项非文本变更
+                  {tf(
+                    '{n} 项非文本变更',
+                    activeDiff.structuralChanges!.length === 1
+                      ? '{n} non-text change'
+                      : '{n} non-text changes',
+                    { n: activeDiff.structuralChanges!.length },
+                  )}
                 </Badge>
               )}
             {activeDiff && (activeDiff.addedLines > 0 || activeDiff.removedLines > 0) && (
@@ -364,7 +382,7 @@ function Content({
           <DialogDescription className="mt-0.5 truncate text-[11px] text-muted-foreground">
             {displayPath
               ? `${displayPath} · ${formatBytes(displaySize)}${displayModifier ? ` · ${displayModifier}` : ''}`
-              : '文档对比与版本历史'}
+              : t('文档对比与版本历史', 'Document diff & version history')}
           </DialogDescription>
         </div>
 
@@ -379,7 +397,7 @@ function Content({
                 onClick={() => switchMode('diff')}
               >
                 <Columns2 className="size-3.5" />
-                对比
+                {t('对比', 'Diff')}
               </Button>
               <Button
                 size="xs"
@@ -388,7 +406,7 @@ function Content({
                 onClick={() => switchMode('preview')}
               >
                 <Eye className="size-3.5" />
-                预览
+                {t('预览', 'Preview')}
               </Button>
             </div>
           )}
@@ -397,14 +415,19 @@ function Content({
             variant="ghost"
             className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
             onClick={() => void copyShareLink()}
-            title="复制包含完整路径的直达链接，发给同事即可打开"
+            title={t(
+              '复制包含完整路径的直达链接，发给同事即可打开',
+              'Copy direct link with full path to share with teammates',
+            )}
           >
             {copiedLink ? (
               <Check className="size-3.5 text-emerald-600" />
             ) : (
               <Link2 className="size-3.5" />
             )}
-            <span className="hidden sm:inline">{copiedLink ? '已复制' : '复制链接'}</span>
+            <span className="hidden sm:inline">
+              {copiedLink ? t('已复制', 'Copied') : t('复制链接', 'Copy Link')}
+            </span>
           </Button>
           {meta?.supported && (activeDiff || previewContent !== undefined) && (
             <Button
@@ -413,7 +436,7 @@ function Content({
               className="h-7 w-7 shrink-0 p-0"
               disabled={busyMode !== null}
               onClick={handleRefresh}
-              title="刷新当前对比"
+              title={t('刷新当前对比', 'Refresh current diff')}
             >
               <RefreshCw className={cn('size-3.5', busyMode !== null && 'animate-spin')} />
             </Button>
@@ -424,7 +447,11 @@ function Content({
               variant="ghost"
               className="h-7 w-7 shrink-0 p-0"
               onClick={() => setShowRail((v) => !v)}
-              title={showRail ? '隐藏右侧版本历史' : '展开右侧版本历史'}
+              title={
+                showRail
+                  ? t('隐藏右侧版本历史', 'Hide version history')
+                  : t('展开右侧版本历史', 'Show version history')
+              }
             >
               {showRail ? (
                 <PanelRightClose className="size-4" />
@@ -438,7 +465,7 @@ function Content({
             variant="ghost"
             className="h-7 w-7 shrink-0 p-0"
             onClick={onToggleExpand}
-            title={expanded ? '还原窗口大小' : '全屏'}
+            title={expanded ? t('还原窗口大小', 'Restore size') : t('全屏', 'Fullscreen')}
           >
             {expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
           </Button>
@@ -455,7 +482,7 @@ function Content({
           {meta?.sharepoint_ready && (
             <div className="flex items-center gap-2">
               <Button size="xs" variant="outline" className="h-6" onClick={goConfigureSharePoint}>
-                更新凭证
+                {t('更新凭证', 'Update Credentials')}
               </Button>
               <Button
                 size="xs"
@@ -464,7 +491,7 @@ function Content({
                 disabled={busyMode !== null}
                 onClick={() => void runAnalyze({ mode: 'local' })}
               >
-                改用本地读取
+                {t('改用本地读取', 'Read Locally Instead')}
               </Button>
             </div>
           )}
@@ -478,16 +505,23 @@ function Content({
           {!meta && !error ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle className="size-5 animate-spin" />
-              正在加载文档信息...
+              {t('正在加载文档信息...', 'Loading document details...')}
             </div>
           ) : meta?.supported === false ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
               <p className="font-medium text-foreground">
-                {meta.reason || '此文件暂不支持正文预览与对比'}
+                {meta.reason ||
+                  t(
+                    '此文件暂不支持正文预览与对比',
+                    'Preview and diff are not supported for this file',
+                  )}
               </p>
               <p className="text-xs">
-                支持 Word (.docx)、Excel (.xlsx/.xlsm)、PPT (.pptx)、PDF、Markdown、CSV、JSON、YAML 及常见代码/文本（≤{' '}
-                {settings?.maxDiffFileSizeMb ?? 20} MB）。
+                {tf(
+                  '支持 Word (.docx)、Excel (.xlsx/.xlsm)、PPT (.pptx)、PDF、Markdown、CSV、JSON、YAML 及常见代码/文本（≤ {mb} MB）。',
+                  'Supports Word (.docx), Excel (.xlsx/.xlsm), PowerPoint (.pptx), PDF, Markdown, CSV, JSON, YAML, and common code/text files (≤ {mb} MB).',
+                  { mb: settings?.maxDiffFileSizeMb ?? 20 },
+                )}
               </p>
             </div>
           ) : mode === 'diff' ? (
@@ -496,8 +530,11 @@ function Content({
                 <LoaderCircle className="size-6 animate-spin text-primary" />
                 <p>
                   {meta?.sharepoint_ready
-                    ? '正在从 SharePoint 内存拉取最近两个版本对比...'
-                    : '正在按需读取文件内容...'}
+                    ? t(
+                        '正在从 SharePoint 内存拉取最近两个版本对比...',
+                        'Fetching the latest two versions from SharePoint in memory...',
+                      )
+                    : t('正在按需读取文件内容...', 'Reading file content on demand...')}
                 </p>
               </div>
             ) : activeDiff ? (
@@ -513,14 +550,16 @@ function Content({
                 <div className="flex min-h-0 flex-1 flex-col">
                   {activeDiff.sheetDiffs?.length ? (
                     <div className="flex shrink-0 items-center justify-between border-b bg-emerald-500/8 px-3 py-1 text-xs">
-                      <span className="text-muted-foreground">当前为纯文本对照视图</span>
+                      <span className="text-muted-foreground">
+                        {t('当前为纯文本对照视图', 'Viewing plain-text diff')}
+                      </span>
                       <Button
                         size="xs"
                         variant="ghost"
                         className="h-6 text-xs text-emerald-700 dark:text-emerald-300"
                         onClick={() => setPreferTextDiff(false)}
                       >
-                        切回 Excel 表格对照
+                        {t('切回 Excel 表格对照', 'Switch back to Spreadsheet Diff')}
                       </Button>
                     </div>
                   ) : null}
@@ -550,24 +589,30 @@ function Content({
                 <div className="space-y-1">
                   <p className="text-sm font-medium">
                     {meta?.has_snapshot
-                      ? '点击按需读取并与本地基线对比'
-                      : '零自动下载保护生效中'}
+                      ? t(
+                          '点击按需读取并与本地基线对比',
+                          'Read on demand and diff against local baseline',
+                        )
+                      : t('零自动下载保护生效中', 'Zero auto-download protection active')}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    配置 SharePoint 会话后可免下载自动直连云端历史版本，或点击下方按钮按需本地读取。
+                    {t(
+                      '配置 SharePoint 会话后可免下载自动直连云端历史版本，或点击下方按钮按需本地读取。',
+                      'Configure a SharePoint session to compare cloud versions directly without downloading, or read locally on demand below.',
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button size="sm" variant="outline" onClick={goConfigureSharePoint}>
                     <Cloud className="size-3.5" />
-                    配置 SharePoint
+                    {t('配置 SharePoint', 'Configure SharePoint')}
                   </Button>
                   <Button
                     size="sm"
                     disabled={busyMode !== null}
                     onClick={() => void runAnalyze({ mode: 'local' })}
                   >
-                    按需读取并分析
+                    {t('按需读取并分析', 'Read & Analyze On Demand')}
                   </Button>
                 </div>
               </div>
@@ -575,7 +620,7 @@ function Content({
           ) : busyMode !== null && previewContent === undefined ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle className="size-5 animate-spin" />
-              正在加载页面预览...
+              {t('正在加载页面预览...', 'Loading preview...')}
             </div>
           ) : previewContent !== undefined ? (
             <div className="flex min-h-0 flex-1 flex-col p-3">
@@ -590,9 +635,9 @@ function Content({
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
               <Eye className="size-9 text-muted-foreground/50" />
-              <p className="text-sm font-medium">按需加载页面预览</p>
+              <p className="text-sm font-medium">{t('按需加载页面预览', 'Load preview on demand')}</p>
               <Button size="sm" disabled={busyMode !== null} onClick={() => void runPreview()}>
-                按需读取并预览
+                {t('按需读取并预览', 'Read & Preview On Demand')}
               </Button>
             </div>
           )}

@@ -5,6 +5,7 @@ import type {
   SseUpdatePayload,
   WatcherStatus,
 } from '@watchtower/shared';
+import { formatSharePointStatusMessage, getLocale, pickText } from '@/lib/i18n';
 import { store } from './index';
 import {
   fetchRoots,
@@ -127,11 +128,20 @@ export function connect() {
     const prev = store.getState().app.sharepointStatus;
     d(setSharePointStatus(p));
     if (prev?.state !== p.state && (p.state === 'expired' || p.state === 'expiring_soon')) {
+      const locale = getLocale();
       d(
         toast(
           p.state === 'expired'
-            ? 'SharePoint 登录态已过期，请前往「数据源与配置」更新 Cookie'
-            : `SharePoint 登录态预警：${p.message}`,
+            ? pickText(
+                locale,
+                'SharePoint 登录态已过期，请前往「数据源与配置」更新 Cookie',
+                'SharePoint session expired — update your Cookie in Settings',
+              )
+            : pickText(
+                locale,
+                `SharePoint 登录态预警：${formatSharePointStatusMessage(p, locale)}`,
+                `SharePoint auth alert: ${formatSharePointStatusMessage(p, locale)}`,
+              ),
         ),
       );
     }

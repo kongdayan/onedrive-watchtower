@@ -17,9 +17,9 @@
 
 <br />
 
-<img src="./docs/assets/hero.png" alt="Watchtower Tag 业务脉搏看板与 PPTX 深度 Diff 展示（Mock 数据）" width="100%" />
+<img src="./docs/assets/zh/hero.png" alt="Watchtower Tag 业务脉搏看板与 PPTX 深度 Diff 展示（Mock 数据）" width="100%" />
 
-<sub>*以上全部截图均使用 100% 合成的 Mock 示例数据渲染。*</sub>
+<sub>*以上全部截图均使用 100% 合成的 Mock 示例数据渲染。Web 控制台内置顶栏与设置页一键 **English / 简体中文** 实时切换。*</sub>
 
 </div>
 
@@ -45,7 +45,7 @@
 ### 1. Tag 业务脉搏看板与风险雷达（默认首页）
 把你关注的核心目录与 Teams 周期例会按**业务 Tag**（如 `Project Apollo`、`Q2 Architecture`、`Release Readiness`、`Weekly Leadership`）分组呈现：一眼掌握今日/近 7 天活跃度、**🔥 48h 高频修改热点文件**、**⚠️ 连续 N 天无更新的静默项目告警**，并把关联会议的 AI 关键结论直接融合进每张 Tag 卡片。
 
-<img src="./docs/assets/preview-pulse.png" alt="Watchtower Tag 业务脉搏看板" width="100%" />
+<img src="./docs/assets/zh/preview-pulse.png" alt="Watchtower Tag 业务脉搏看板" width="100%" />
 
 ---
 
@@ -56,7 +56,7 @@
 - **类 Google Docs 右侧版本历史轴**：点选任意历史版本即时对比，右侧同步展示可选 OpenAI 兼容 LLM 生成的 3 点结构化结论（**核心改动 / 关键决策与风险 / 影响与关联人**）。
 - **SharePoint 登录态巡检与自动续期**：零请求解析 `FedAuth` 内嵌过期时间、Cookie-Editor JSON `expirationDate` 与 JWT `exp`；后台每 30 分钟轻量巡检，遇到 `Set-Cookie` 滑窗令牌自动无感续期；距过期 `< 24h` 或已失效时在**顶部横幅、右上角通知中心、设置页**及可选 Webhook 主动提醒。
 
-<img src="./docs/assets/preview-diff.png" alt="Watchtower PPTX 深度 Diff 与版本历史" width="100%" />
+<img src="./docs/assets/zh/preview-diff.png" alt="Watchtower PPTX 深度 Diff 与版本历史" width="100%" />
 
 ---
 
@@ -66,14 +66,14 @@
 - **会议系列自动继承业务 Tag**：给同一周会系列的任意一场打上业务 Tag，同系列历史与未来场次自动继承，同步并入 **Tag 业务脉搏** 与 **一键周报**。
 - **一键直达回放与本地 AI 纪要**：直链 SharePoint 在线回放页、Teams Recap 与 Transcript API，支持本地 `.vtt` 导入/粘贴一键提炼核心决策与待办项。
 
-<img src="./docs/assets/preview-teams.png" alt="Watchtower Teams 会议记录与逐字稿解读" width="100%" />
+<img src="./docs/assets/zh/preview-teams.png" alt="Watchtower Teams 会议记录与逐字稿解读" width="100%" />
 
 ---
 
 ### 4. 多云盘 Miller Columns 目录树、标签盘与 ⌘K 联合搜索
 仿 macOS 访达多级分栏浏览多个 OneDrive 账号（工作盘 + 个人盘），支持单盘独立启停与独立同步、云端/本地状态图标、左侧 **标签盘** 快速聚合关注目录、**⌘K** 一键联合检索云盘文件与 Teams 会议，以及可分享的深链 URL。
 
-<img src="./docs/assets/preview-finder.png" alt="Watchtower OneDrive 多级目录树与标签盘" width="100%" />
+<img src="./docs/assets/zh/preview-finder.png" alt="Watchtower OneDrive 多级目录树与标签盘" width="100%" />
 
 ---
 
@@ -103,7 +103,7 @@
 | **任意本地目录 / 挂载盘** | `generic-filesystem` | ✅ **已支持** | 跨 macOS / Windows / Linux 监听任意本地文件夹或已挂载云盘目录 |
 | **Windows · OneDrive** | `sync-engine-only` | 🚧 **Beta / 下一阶段** | 解析 `%LOCALAPPDATA%/Microsoft/OneDrive/settings/*/SyncEngineDatabase.db` 与 Windows Teams IndexedDB |
 | **Google Drive / Dropbox / iCloud Drive** | 专属元数据适配器 | 🗺️ **规划中** | 扩展更多主流云盘的免下载元数据索引与云端占位符识别 |
-| **Web 控制台多语言（EN / ZH）** | Web UI i18n | 🗺️ **规划中** | 支持在设置页一键切换中英文界面 |
+| **Web 控制台双语切换（EN / 简体中文）** | Web UI i18n | ✅ **生产就绪** | 自动识别浏览器语言，支持顶栏与设置页一键实时切换（支持 `?lang=en` / `?lang=zh-CN`） |
 
 ---
 

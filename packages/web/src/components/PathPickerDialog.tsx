@@ -14,6 +14,7 @@ import {
 import type { BrowsePathEntry, BrowsePathResponse } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -45,6 +46,7 @@ export function PathPickerDialog({
   exts,
   onSelect,
 }: PathPickerDialogProps) {
+  const { t, tf } = useI18n();
   const [data, setData] = useState<BrowsePathResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [pickingNative, setPickingNative] = useState(false);
@@ -148,8 +150,14 @@ export function PathPickerDialog({
           <DialogDescription>
             {description ||
               (mode === 'dir'
-                ? '浏览本地目录并选择目标文件夹（仅读取目录名，不下载云端文件）'
-                : '浏览并选择目标数据库文件（支持自动定位 OneDrive / SyncEngine 目录）')}
+                ? t(
+                    '浏览本地目录并选择目标文件夹（仅读取目录名，不下载云端文件）',
+                    'Browse local directories and select a folder (reads folder names only; never downloads cloud files)',
+                  )
+                : t(
+                    '浏览并选择目标数据库文件（支持自动定位 OneDrive / SyncEngine 目录）',
+                    'Browse and select a database file (auto-shortcuts to OneDrive / SyncEngine locations)',
+                  ))}
           </DialogDescription>
         </DialogHeader>
 
@@ -157,7 +165,7 @@ export function PathPickerDialog({
           {/* Quick Shortcuts Rail */}
           <aside className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b bg-muted/30 p-2.5 sm:w-48 sm:flex-col sm:border-b-0 sm:border-r">
             <p className="hidden px-2 pb-1 text-[11px] font-medium text-muted-foreground sm:block">
-              快捷位置
+              {t('快捷位置', 'Shortcuts')}
             </p>
             {(data?.shortcuts ?? []).map((s) => {
               const active = data?.current === s.path;
@@ -191,7 +199,7 @@ export function PathPickerDialog({
                   ) : (
                     <FolderOpen className="size-3.5" />
                   )}
-                  系统资源管理器
+                  {t('系统资源管理器', 'System Picker')}
                 </Button>
               </div>
             )}
@@ -209,13 +217,13 @@ export function PathPickerDialog({
                 onClick={() => data?.parent && void loadDir(data.parent)}
               >
                 <ArrowUp className="size-3.5" />
-                上一级
+                {t('上一级', 'Up')}
               </Button>
               <div
                 className="min-w-0 flex-1 truncate rounded-md border bg-muted/40 px-2.5 py-1 font-mono text-[11px] text-foreground"
                 title={data?.current}
               >
-                {data?.current || '正在加载…'}
+                {data?.current || t('正在加载…', 'Loading…')}
               </div>
               {hiddenCount > 0 && (
                 <Button
@@ -224,10 +232,14 @@ export function PathPickerDialog({
                   variant="ghost"
                   className="h-8 shrink-0 px-2 text-xs text-muted-foreground"
                   onClick={() => setShowHidden((v) => !v)}
-                  title={showHidden ? '隐藏以 . 开头的目录' : '显示隐藏目录（含 .Dbfs.*.noindex）'}
+                  title={
+                    showHidden
+                      ? t('隐藏以 . 开头的目录', 'Hide dot-prefixed folders')
+                      : t('显示隐藏目录（含 .Dbfs.*.noindex）', 'Show hidden folders (including .Dbfs.*.noindex)')
+                  }
                 >
                   {showHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  {showHidden ? '隐藏' : `+${hiddenCount} 隐藏`}
+                  {showHidden ? t('隐藏', 'Hide') : tf('+{n} 隐藏', '+{n} hidden', { n: hiddenCount })}
                 </Button>
               )}
             </div>
@@ -245,7 +257,11 @@ export function PathPickerDialog({
                 </div>
               ) : visibleEntries.length === 0 ? (
                 <div className="grid h-48 place-content-center text-center text-xs text-muted-foreground">
-                  <p>当前目录下没有{mode === 'file' ? '可选文件或子目录' : '子文件夹'}</p>
+                  <p>
+                    {mode === 'file'
+                      ? t('当前目录下没有可选文件或子目录', 'No selectable files or subfolders here')
+                      : t('当前目录下没有子文件夹', 'No subfolders here')}
+                  </p>
                   {hiddenCount > 0 && !showHidden && (
                     <Button
                       type="button"
@@ -254,7 +270,7 @@ export function PathPickerDialog({
                       className="mt-1 h-auto text-xs"
                       onClick={() => setShowHidden(true)}
                     >
-                      显示 {hiddenCount} 个隐藏项
+                      {tf('显示 {n} 个隐藏项', 'Show {n} hidden items', { n: hiddenCount })}
                     </Button>
                   )}
                 </div>
@@ -314,7 +330,7 @@ export function PathPickerDialog({
                               onOpenChange(false);
                             }}
                           >
-                            选此目录
+                            {t('选此目录', 'Select')}
                           </Button>
                         )}
                         {isSelected && <Check className="size-3.5 shrink-0 text-blue-500" />}
@@ -330,12 +346,12 @@ export function PathPickerDialog({
         <DialogFooter className="flex-row items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3 sm:justify-between">
           <div className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
             {mode === 'file'
-              ? selectedFile || '请点击选择一个文件'
+              ? selectedFile || t('请点击选择一个文件', 'Click a file to select')
               : data?.current || ''}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-              取消
+              {t('取消', 'Cancel')}
             </Button>
             <Button
               type="button"
@@ -344,7 +360,7 @@ export function PathPickerDialog({
               onClick={handleConfirm}
             >
               <Check className="size-3.5" />
-              {mode === 'file' ? '选择此文件' : '选择当前目录'}
+              {mode === 'file' ? t('选择此文件', 'Select File') : t('选择当前目录', 'Select Folder')}
             </Button>
           </div>
         </DialogFooter>

@@ -32,6 +32,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dial
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Input, Textarea } from './ui/input';
+import { useI18n, type Locale } from '@/lib/i18n';
 import { cn, formatTimestamp } from '@/lib/utils';
 
 const GREASYFORK_URL = 'https://greasyfork.org/zh-CN/scripts/593870-teams-transcript-exporter';
@@ -51,32 +52,64 @@ function speakerColor(name: string): string {
   return SPEAKER_COLORS[hash % SPEAKER_COLORS.length] ?? SPEAKER_COLORS[0]!;
 }
 
-function buildSummaryMarkdown(meeting: TeamsMeetingRecord, tr: TeamsTranscriptRecord): string {
+function buildSummaryMarkdown(
+  meeting: TeamsMeetingRecord,
+  tr: TeamsTranscriptRecord,
+  locale: Locale,
+): string {
+  const isEn = locale === 'en';
   const s = tr.summary;
   const lines = [
     `# ${meeting.title}`,
     '',
-    `- **会议时间**：${formatTimestamp(meeting.timestamp_ms / 1000)}${meeting.duration ? `（时长 ${meeting.duration}）` : ''}`,
-    `- **组织者 / 归属**：${meeting.organizer || meeting.storage_owner || '未知'}`,
+    isEn
+      ? `- **Meeting Time**: ${formatTimestamp(meeting.timestamp_ms / 1000)}${meeting.duration ? ` (Duration ${meeting.duration})` : ''}`
+      : `- **会议时间**：${formatTimestamp(meeting.timestamp_ms / 1000)}${meeting.duration ? `（时长 ${meeting.duration}）` : ''}`,
+    isEn
+      ? `- **Organizer / Owner**: ${meeting.organizer || meeting.storage_owner || 'Unknown'}`
+      : `- **组织者 / 归属**：${meeting.organizer || meeting.storage_owner || '未知'}`,
   ];
   if (meeting.recording_share_url || meeting.recording_web_url) {
-    lines.push(`- **在线回放**：${meeting.recording_share_url || meeting.recording_web_url}`);
+    lines.push(
+      isEn
+        ? `- **Recording Playback**: ${meeting.recording_share_url || meeting.recording_web_url}`
+        : `- **在线回放**：${meeting.recording_share_url || meeting.recording_web_url}`,
+    );
   }
-  lines.push('', '## 核心概览', '', s.overview);
+  lines.push('', isEn ? '## Overview' : '## 核心概览', '', s.overview);
   if (s.key_decisions.length) {
-    lines.push('', '## 关键决策', '', ...s.key_decisions.map((d) => `- ${d}`));
+    lines.push(
+      '',
+      isEn ? '## Key Decisions' : '## 关键决策',
+      '',
+      ...s.key_decisions.map((d) => `- ${d}`),
+    );
   }
   if (s.action_items.length) {
-    lines.push('', '## 行动待办', '', ...s.action_items.map((a) => `- [ ] ${a}`));
+    lines.push(
+      '',
+      isEn ? '## Action Items' : '## 行动待办',
+      '',
+      ...s.action_items.map((a) => `- [ ] ${a}`),
+    );
   }
   if (s.risks_and_followups.length) {
-    lines.push('', '## 风险与后续跟进', '', ...s.risks_and_followups.map((r) => `- ${r}`));
+    lines.push(
+      '',
+      isEn ? '## Risks & Follow-ups' : '## 风险与后续跟进',
+      '',
+      ...s.risks_and_followups.map((r) => `- ${r}`),
+    );
   }
   lines.push(
     '',
-    '## 发言逐字稿',
+    isEn ? '## Transcript' : '## 发言逐字稿',
     '',
-    ...tr.cues.map((c) => `- **${c.speaker}**${c.start ? ` (${c.start})` : ''}：${c.text}`),
+    ...tr.cues.map((c) =>
+      isEn
+        ? `- **${c.speaker}**${c.start ? ` (${c.start})` : ''}: ${c.text}`
+        : `- **${c.speaker}**${c.start ? ` (${c.start})` : ''}：${c.text}`,
+    ),
   );
   return lines.join('\n');
 }
@@ -100,6 +133,7 @@ function LinkRow({
   url: string;
   onCopy: (v: string, label: string) => void;
 }) {
+  const { t } = useI18n();
   if (!url) return null;
   return (
     <div className="space-y-1.5 rounded-lg border bg-card p-3">
@@ -111,7 +145,7 @@ function LinkRow({
         <div className="flex items-center gap-1.5">
           <Button size="xs" variant="outline" onClick={() => onCopy(url, label)}>
             <Copy className="size-3" />
-            复制
+            {t('复制', 'Copy')}
           </Button>
           <a
             href={url}
@@ -119,7 +153,7 @@ function LinkRow({
             rel="noreferrer"
             className="inline-flex h-7 items-center gap-1 rounded-md border bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            打开
+            {t('打开', 'Open')}
             <ExternalLink className="size-3" />
           </a>
         </div>
@@ -133,6 +167,7 @@ function LinkRow({
 
 export function TeamsTranscriptDialog() {
   const dispatch = useAppDispatch();
+  const { locale, isEn, t, tf } = useI18n();
   const meetingId = useAppSelector((s) => s.teams.activeMeetingId);
   const cachedMeeting = useAppSelector((s) =>
     s.teams.data?.items.find((m) => m.id === meetingId),
@@ -209,10 +244,12 @@ export function TeamsTranscriptDialog() {
     try {
       await navigator.clipboard.writeText(val);
       setCopiedKey(label);
-      dispatch(toast(`已复制「${label}」`));
+      dispatch(toast(tf('已复制「{label}」', 'Copied "{label}"', { label })));
       setTimeout(() => setCopiedKey(''), 1800);
     } catch {
-      dispatch(toast('复制失败，请手动选中复制'));
+      dispatch(
+        toast(t('复制失败，请手动选中复制', 'Copy failed — please select and copy manually')),
+      );
     }
   }
 
@@ -232,7 +269,9 @@ export function TeamsTranscriptDialog() {
           overview: res.transcript.summary.overview,
         }),
       );
-      dispatch(toast('逐字稿已解析并生成会议解读'));
+      dispatch(
+        toast(t('逐字稿已解析并生成会议解读', 'Transcript parsed and meeting summary generated')),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -262,7 +301,11 @@ export function TeamsTranscriptDialog() {
           overview: res.transcript.summary.overview,
         }),
       );
-      dispatch(toast('已从 SharePoint 拉取并完成解读'));
+      dispatch(
+        toast(
+          t('已从 SharePoint 拉取并完成解读', 'Fetched transcript from SharePoint and generated summary'),
+        ),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -284,7 +327,7 @@ export function TeamsTranscriptDialog() {
           overview: res.transcript.summary.overview,
         }),
       );
-      dispatch(toast('已重新生成会议解读'));
+      dispatch(toast(t('已重新生成会议解读', 'Regenerated meeting summary')));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -294,6 +337,7 @@ export function TeamsTranscriptDialog() {
 
   const totalSpeakerWords =
     transcript?.summary.speakers.reduce((acc, s) => acc + s.words, 0) || 1;
+  const apiLinkLabel = t('Transcript API 链接', 'Transcript API Link');
 
   return (
     <Dialog open onOpenChange={(open) => !open && dispatch(openTeamsMeeting(null))}>
@@ -303,26 +347,34 @@ export function TeamsTranscriptDialog() {
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <Video className="size-4 shrink-0 text-blue-500" />
-              <DialogTitle className="truncate">{active?.title ?? 'Teams 会议详情'}</DialogTitle>
+              <DialogTitle className="truncate">
+                {active?.title ?? t('Teams 会议详情', 'Teams Meeting Details')}
+              </DialogTitle>
               {active?.transcript_status === 'available' && (
-                <Badge variant="success">有 Transcript</Badge>
+                <Badge variant="success">{t('有 Transcript', 'Transcript Available')}</Badge>
               )}
               {active?.transcript_status === 'recap_pending' && (
-                <Badge variant="info">Recap 待查</Badge>
+                <Badge variant="info">{t('Recap 待查', 'Recap Pending')}</Badge>
               )}
               {active?.transcript_status === 'recording_only' && (
-                <Badge variant="warning">仅录屏 · 下音频</Badge>
+                <Badge variant="warning">{t('仅录屏 · 下音频', 'Recording Only')}</Badge>
               )}
               {active?.transcript_status === 'short_chunk' && (
-                <Badge variant="secondary">过短片段</Badge>
+                <Badge variant="secondary">{t('过短片段', 'Short Clip')}</Badge>
               )}
-              {transcript && <Badge variant="purple">已本地解读</Badge>}
+              {transcript && <Badge variant="purple">{t('已本地解读', 'Interpreted')}</Badge>}
             </div>
             <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
               <span>
-                {active?.timestamp_ms ? formatTimestamp(active.timestamp_ms / 1000) : '未知时间'}
+                {active?.timestamp_ms
+                  ? formatTimestamp(active.timestamp_ms / 1000)
+                  : t('未知时间', 'Unknown time')}
               </span>
-              {active?.duration && <span>· 时长 {active.duration}</span>}
+              {active?.duration && (
+                <span>
+                  · {tf('时长 {duration}', 'Duration {duration}', { duration: active.duration })}
+                </span>
+              )}
               {(active?.organizer || active?.storage_owner) && (
                 <span>· {active.organizer || active.storage_owner}</span>
               )}
@@ -347,7 +399,11 @@ export function TeamsTranscriptDialog() {
                   className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
                 >
                   <Tag className="size-2.5" />
-                  <span>{(active.tags?.length ?? 0) > 0 ? '编辑 Tag' : '打业务 Tag'}</span>
+                  <span>
+                    {(active.tags?.length ?? 0) > 0
+                      ? t('编辑 Tag', 'Edit Tags')
+                      : t('打业务 Tag', 'Add Tags')}
+                  </span>
                 </button>
               </div>
             )}
@@ -365,7 +421,7 @@ export function TeamsTranscriptDialog() {
                 )}
               >
                 <MessageSquareText className="size-3.5" />
-                逐字稿与解读
+                {t('逐字稿与解读', 'Transcript & Insights')}
               </button>
               <button
                 type="button"
@@ -378,7 +434,7 @@ export function TeamsTranscriptDialog() {
                 )}
               >
                 <Link2 className="size-3.5" />
-                全部链接
+                {t('全部链接', 'All Links')}
               </button>
             </div>
           </div>
@@ -389,54 +445,81 @@ export function TeamsTranscriptDialog() {
           {loading ? (
             <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle className="size-4 animate-spin" />
-              正在加载会议记录…
+              {t('正在加载会议记录…', 'Loading meeting details…')}
             </div>
           ) : tab === 'links' && active ? (
             <div className="h-full space-y-4 overflow-auto p-5">
               <div className="grid gap-3">
                 <LinkRow
-                  label="SharePoint 录屏分享链接（推荐 · 浏览器直开 Stream）"
-                  hint="在已登录 Microsoft 365 的浏览器中直接打开，配合油猴脚本可下载音频或 .vtt 逐字稿"
+                  label={t(
+                    'SharePoint 录屏分享链接（推荐 · 浏览器直开 Stream）',
+                    'SharePoint Recording Share Link (Recommended · Opens in Stream)',
+                  )}
+                  hint={t(
+                    '在已登录 Microsoft 365 的浏览器中直接打开，配合油猴脚本可下载音频或 .vtt 逐字稿',
+                    'Open in a browser signed in to Microsoft 365; pair with the userscript to export audio or .vtt',
+                  )}
                   url={active.recording_share_url}
                   onCopy={copyText}
                 />
                 <LinkRow
-                  label="SharePoint 录屏直达路径（.mp4）"
-                  hint="OneDrive / SharePoint 原始录屏文件路径"
+                  label={t(
+                    'SharePoint 录屏直达路径（.mp4）',
+                    'SharePoint Direct Recording Path (.mp4)',
+                  )}
+                  hint={t(
+                    'OneDrive / SharePoint 原始录屏文件路径',
+                    'Original recording file path in OneDrive / SharePoint',
+                  )}
                   url={active.recording_web_url}
                   onCopy={copyText}
                 />
                 <LinkRow
-                  label="Teams Web Meeting Recap 链接（自动组装）"
-                  hint="在浏览器打开 Teams Web Recap 页，支持直接触发油猴脚本导出逐字稿"
+                  label={t(
+                    'Teams Web Meeting Recap 链接（自动组装）',
+                    'Teams Web Meeting Recap URL (Auto-assembled)',
+                  )}
+                  hint={t(
+                    '在浏览器打开 Teams Web Recap 页，支持直接触发油猴脚本导出逐字稿',
+                    'Open Teams Web Recap in browser; works with the userscript to export transcripts',
+                  )}
                   url={active.teams_recap_url}
                   onCopy={copyText}
                 />
                 <LinkRow
-                  label="SharePoint Transcript 内容 API（永久直链）"
-                  hint="SharePoint REST v2.1 永久逐字稿接口，不随 Teams AMS 过期（同源登录或 Bearer Token 可直接读取 VTT）"
+                  label={t(
+                    'SharePoint Transcript 内容 API（永久直链）',
+                    'SharePoint Transcript Content API (Permanent Link)',
+                  )}
+                  hint={t(
+                    'SharePoint REST v2.1 永久逐字稿接口，不随 Teams AMS 过期（同源登录或 Bearer Token 可直接读取 VTT）',
+                    'Permanent SharePoint REST v2.1 endpoint that outlives Teams AMS tokens (readable via session cookie or Bearer token)',
+                  )}
                   url={active.transcript_api_url}
                   onCopy={copyText}
                 />
                 <LinkRow
-                  label="SharePoint Transcript 列表查询 API"
-                  hint="用于检查该录屏下是否已生成转录节点（特别是转发的 Recap 链接）"
+                  label={t('SharePoint Transcript 列表查询 API', 'SharePoint Transcript List API')}
+                  hint={t(
+                    '用于检查该录屏下是否已生成转录节点（特别是转发的 Recap 链接）',
+                    'Check whether transcript nodes exist for this recording (useful for forwarded Recap links)',
+                  )}
                   url={active.transcript_list_api_url}
                   onCopy={copyText}
                 />
                 <LinkRow
-                  label="Loop 会议纪要链接"
+                  label={t('Loop 会议纪要链接', 'Loop Meeting Notes Link')}
                   url={active.notes_url}
                   onCopy={copyText}
                 />
                 <LinkRow
-                  label="Teams 会议原始入会链接"
+                  label={t('Teams 会议原始入会链接', 'Original Teams Meeting Join Link')}
                   url={active.meeting_join_url}
                   onCopy={copyText}
                 />
               </div>
               <div className="rounded-lg border bg-muted/25 p-4 text-xs">
-                <p className="mb-2.5 font-semibold">底层元数据标识</p>
+                <p className="mb-2.5 font-semibold">{t('底层元数据标识', 'Underlying Metadata IDs')}</p>
                 <dl className="grid gap-2 sm:grid-cols-2">
                   {[
                     ['Drive ID', active.drive_id],
@@ -444,7 +527,7 @@ export function TeamsTranscriptDialog() {
                     ['Transcript ID', active.transcript_id],
                     ['Call ID', active.call_id],
                     ['iCalUid', active.ical_uid],
-                    ['数据来源', active.sources.join(' · ')],
+                    [t('数据来源', 'Data Sources'), active.sources.join(' · ')],
                   ].map(([k, v]) => (
                     <div key={k} className="min-w-0">
                       <dt className="text-muted-foreground">{k}</dt>
@@ -460,23 +543,53 @@ export function TeamsTranscriptDialog() {
                 {/* Step 1: Open playback / script / fetch */}
                 <div className="space-y-4 rounded-xl border bg-muted/20 p-5">
                   <div className="space-y-1">
-                    <h3 className="text-sm font-semibold">第一步 · 获取逐字稿或音频</h3>
+                    <h3 className="text-sm font-semibold">
+                      {t('第一步 · 获取逐字稿或音频', 'Step 1 · Get Transcript or Audio')}
+                    </h3>
                     {active?.storage_bucket === 'ExternalTenant' && (
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300">
                         <AlertCircle className="mt-0.5 size-4 shrink-0" />
                         <span className="leading-relaxed">
-                          该录屏由外部租户（<b>{active.tenant_label || '外部组织'}</b>）托管。若公司账号未被添加为对方租户访客，直开 SharePoint 会报 <code>AADSTS50020</code>，需联系组织者（{active.organizer || active.storage_owner}）开启外部分享或转发逐字稿。
+                          {isEn ? (
+                            <>
+                              This recording is hosted by an external tenant (
+                              <b>{active.tenant_label || 'External org'}</b>). Opening SharePoint
+                              directly may fail with <code>AADSTS50020</code> unless your account
+                              has guest access — ask the organizer (
+                              {active.organizer || active.storage_owner}) to share externally or
+                              forward the transcript.
+                            </>
+                          ) : (
+                            <>
+                              该录屏由外部租户（<b>{active.tenant_label || '外部组织'}</b>
+                              ）托管。若公司账号未被添加为对方租户访客，直开 SharePoint 会报{' '}
+                              <code>AADSTS50020</code>，需联系组织者（
+                              {active.organizer || active.storage_owner}）开启外部分享或转发逐字稿。
+                            </>
+                          )}
                         </span>
                       </div>
                     )}
                     <p className="text-xs leading-relaxed text-muted-foreground">
                       {active?.transcript_status === 'available'
-                        ? '该会议已确认存在 SharePoint 永久 Transcript，可通过浏览器回放页配合脚本一键导出 .vtt，或尝试 Bearer API 直拉。'
+                        ? t(
+                            '该会议已确认存在 SharePoint 永久 Transcript，可通过浏览器回放页配合脚本一键导出 .vtt，或尝试 Bearer API 直拉。',
+                            'This meeting has a permanent SharePoint transcript. Export .vtt from the playback page with the userscript, or fetch directly via Bearer API.',
+                          )
                         : active?.transcript_status === 'recording_only'
-                          ? '该会议在通话时未开启转录（仅录屏）。请打开 SharePoint 录屏页下载音频后做转写，再将文本粘贴到右侧解读。'
+                          ? t(
+                              '该会议在通话时未开启转录（仅录屏）。请打开 SharePoint 录屏页下载音频后做转写，再将文本粘贴到右侧解读。',
+                              'Transcription was not enabled for this meeting (recording only). Download the audio from SharePoint, transcribe it, and paste the text on the right.',
+                            )
                           : active?.transcript_status === 'recap_pending'
-                            ? '该条来自聊天转发的 Recap 链接，请直接打开 Recap 或录屏页查看是否带逐字稿并导出。'
-                            : '该条为未导出到 SharePoint 的过短片段，可直接手动粘贴记录文本进行解读。'}
+                            ? t(
+                                '该条来自聊天转发的 Recap 链接，请直接打开 Recap 或录屏页查看是否带逐字稿并导出。',
+                                'This entry came from a forwarded Recap link. Open the Recap or playback page to check for a transcript and export it.',
+                              )
+                            : t(
+                                '该条为未导出到 SharePoint 的过短片段，可直接手动粘贴记录文本进行解读。',
+                                'This short clip was not exported to SharePoint. You can paste meeting notes or text directly on the right.',
+                              )}
                     </p>
                   </div>
 
@@ -489,7 +602,7 @@ export function TeamsTranscriptDialog() {
                         className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
                       >
                         <Play className="size-3.5" />
-                        打开 SharePoint 在线回放页
+                        {t('打开 SharePoint 在线回放页', 'Open SharePoint Playback')}
                         <ExternalLink className="size-3" />
                       </a>
                     )}
@@ -501,7 +614,7 @@ export function TeamsTranscriptDialog() {
                         className="inline-flex h-9 items-center justify-center gap-2 rounded-md border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent"
                       >
                         <Video className="size-3.5 text-blue-500" />
-                        打开 Teams Web Recap 页
+                        {t('打开 Teams Web Recap 页', 'Open Teams Web Recap')}
                         <ExternalLink className="size-3" />
                       </a>
                     )}
@@ -519,42 +632,62 @@ export function TeamsTranscriptDialog() {
                           ) : (
                             <CloudDownload className="size-3.5" />
                           )}
-                          API 直拉 VTT
+                          {t('API 直拉 VTT', 'Fetch VTT via API')}
                         </Button>
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() =>
-                            void copyText(active.transcript_api_url, 'Transcript API 链接')
-                          }
+                          onClick={() => void copyText(active.transcript_api_url, apiLinkLabel)}
                         >
-                          {copiedKey === 'Transcript API 链接' ? (
+                          {copiedKey === apiLinkLabel ? (
                             <Check className="size-3.5 text-emerald-500" />
                           ) : (
                             <Copy className="size-3.5" />
                           )}
-                          复制 API 链
+                          {t('复制 API 链', 'Copy API URL')}
                         </Button>
                       </div>
                     )}
                   </div>
 
                   <div className="rounded-lg border bg-background p-3 text-xs text-muted-foreground">
-                    <p className="font-medium text-foreground">配合油猴脚本一键导出</p>
+                    <p className="font-medium text-foreground">
+                      {t('配合油猴脚本一键导出', 'One-Click Export via Userscript')}
+                    </p>
                     <p className="mt-1 leading-relaxed">
-                      在浏览器安装{' '}
-                      <a
-                        href={GREASYFORK_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-0.5 font-medium text-primary underline underline-offset-2"
-                      >
-                        Teams Transcript Exporter
-                        <ExternalLink className="size-3" />
-                      </a>{' '}
-                      后，打开上方「在线回放页」或「Teams Recap 页」即可一键下载音频或{' '}
-                      <code>.vtt</code> 逐字稿，再拖入右侧自动解析解读。
+                      {isEn ? (
+                        <>
+                          Install{' '}
+                          <a
+                            href={GREASYFORK_URL}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 font-medium text-primary underline underline-offset-2"
+                          >
+                            Teams Transcript Exporter
+                            <ExternalLink className="size-3" />
+                          </a>{' '}
+                          in your browser, then open the playback or Teams Recap page above to
+                          download audio or <code>.vtt</code> transcripts and drop them on the
+                          right.
+                        </>
+                      ) : (
+                        <>
+                          在浏览器安装{' '}
+                          <a
+                            href={GREASYFORK_URL}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 font-medium text-primary underline underline-offset-2"
+                          >
+                            Teams Transcript Exporter
+                            <ExternalLink className="size-3" />
+                          </a>{' '}
+                          后，打开上方「在线回放页」或「Teams Recap 页」即可一键下载音频或{' '}
+                          <code>.vtt</code> 逐字稿，再拖入右侧自动解析解读。
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -563,14 +696,29 @@ export function TeamsTranscriptDialog() {
                 <div className="space-y-4 rounded-xl border bg-card p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold">第二步 · 导入或粘贴逐字稿，生成会议解读</h3>
+                      <h3 className="text-sm font-semibold">
+                        {t(
+                          '第二步 · 导入或粘贴逐字稿，生成会议解读',
+                          'Step 2 · Import or Paste Transcript',
+                        )}
+                      </h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        支持标准 Teams WebVTT（<code>.vtt</code>）、SRT 或纯文本发言记录，导入后持久保存在本地数据库。
+                        {isEn ? (
+                          <>
+                            Supports standard Teams WebVTT (<code>.vtt</code>), SRT, or plain-text
+                            notes. Saved locally once imported.
+                          </>
+                        ) : (
+                          <>
+                            支持标准 Teams WebVTT（<code>.vtt</code>
+                            ）、SRT 或纯文本发言记录，导入后持久保存在本地数据库。
+                          </>
+                        )}
                       </p>
                     </div>
                     {transcript && (
                       <Button size="xs" variant="ghost" onClick={() => setShowReplace(false)}>
-                        返回已保存解读
+                        {t('返回已保存解读', 'Back to Summary')}
                       </Button>
                     )}
                   </div>
@@ -596,7 +744,9 @@ export function TeamsTranscriptDialog() {
                     className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/25 px-4 py-6 text-center"
                   >
                     <Upload className="size-5 text-muted-foreground" />
-                    <p className="text-xs font-medium">拖拽 .vtt / .txt 逐字稿文件到此处</p>
+                    <p className="text-xs font-medium">
+                      {t('拖拽 .vtt / .txt 逐字稿文件到此处', 'Drop a .vtt / .txt transcript file here')}
+                    </p>
                     <Button
                       type="button"
                       size="sm"
@@ -604,18 +754,21 @@ export function TeamsTranscriptDialog() {
                       disabled={busy === 'import'}
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      选择本地文件导入
+                      {t('选择本地文件导入', 'Choose Local File')}
                     </Button>
                   </div>
 
                   <div className="space-y-2">
                     <label className="block text-xs font-medium text-muted-foreground">
-                      或直接粘贴 WEBVTT / 逐字稿正文
+                      {t('或直接粘贴 WEBVTT / 逐字稿正文', 'Or paste WEBVTT / transcript text directly')}
                     </label>
                     <Textarea
                       rows={7}
                       className="font-mono text-xs"
-                      placeholder={'WEBVTT\n\n00:00:01.000 --> 00:00:06.200\n<v Alice>今天我们确认一下下周的发布计划...</v>'}
+                      placeholder={t(
+                        'WEBVTT\n\n00:00:01.000 --> 00:00:06.200\n<v Alice>今天我们确认一下下周的发布计划...</v>',
+                        'WEBVTT\n\n00:00:01.000 --> 00:00:06.200\n<v Alice>Let us confirm next week’s release plan...</v>',
+                      )}
                       value={pasteText}
                       onChange={(e) => setPasteText(e.target.value)}
                     />
@@ -639,7 +792,7 @@ export function TeamsTranscriptDialog() {
                       ) : (
                         <Sparkles className="size-4" />
                       )}
-                      解析并生成会议解读
+                      {t('解析并生成会议解读', 'Parse & Generate Summary')}
                     </Button>
                   </div>
                 </div>
@@ -655,7 +808,7 @@ export function TeamsTranscriptDialog() {
                     <Search className="absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
                     <Input
                       className="h-8 pl-8 text-xs"
-                      placeholder="搜索发言人或讨论关键词…"
+                      placeholder={t('搜索发言人或讨论关键词…', 'Search speakers or keywords…')}
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                     />
@@ -669,7 +822,9 @@ export function TeamsTranscriptDialog() {
                         !viewRaw ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
                       )}
                     >
-                      发言时间轴 ({filteredCues.length})
+                      {tf('发言时间轴 ({count})', 'Timeline ({count})', {
+                        count: filteredCues.length,
+                      })}
                     </button>
                     <button
                       type="button"
@@ -679,7 +834,7 @@ export function TeamsTranscriptDialog() {
                         viewRaw ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
                       )}
                     >
-                      原始 VTT
+                      {t('原始 VTT', 'Raw VTT')}
                     </button>
                   </div>
                   {active && (
@@ -689,14 +844,14 @@ export function TeamsTranscriptDialog() {
                         variant="outline"
                         onClick={() =>
                           downloadBlob(
-                            `${active.title}-会议解读.md`,
-                            buildSummaryMarkdown(active, transcript),
+                            `${active.title}-${t('会议解读', 'summary')}.md`,
+                            buildSummaryMarkdown(active, transcript, locale),
                             'text/markdown;charset=utf-8',
                           )
                         }
                       >
                         <Download className="size-3" />
-                        导出 .md
+                        {t('导出 .md', 'Export .md')}
                       </Button>
                       <Button
                         size="xs"
@@ -709,12 +864,12 @@ export function TeamsTranscriptDialog() {
                         }
                       >
                         <FileText className="size-3" />
-                        原文件
+                        {t('原文件', 'Raw File')}
                       </Button>
                     </>
                   )}
                   <Button size="xs" variant="ghost" onClick={() => setShowReplace(true)}>
-                    重新导入
+                    {t('重新导入', 'Re-import')}
                   </Button>
                 </div>
 
@@ -751,7 +906,7 @@ export function TeamsTranscriptDialog() {
                       ))}
                       {!filteredCues.length && (
                         <p className="py-12 text-center text-xs text-muted-foreground">
-                          没有匹配的发言内容
+                          {t('没有匹配的发言内容', 'No matching transcript cues')}
                         </p>
                       )}
                     </div>
@@ -764,11 +919,11 @@ export function TeamsTranscriptDialog() {
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
                   <div className="flex items-center gap-1.5">
                     <Sparkles className="size-4 text-violet-500" />
-                    <b className="text-xs">会议智能解读</b>
+                    <b className="text-xs">{t('会议智能解读', 'Meeting Insights')}</b>
                     <Badge variant={transcript.summary.mode === 'llm' ? 'purple' : 'secondary'}>
                       {transcript.summary.mode === 'llm'
                         ? transcript.summary.model || 'LLM'
-                        : '规则引擎'}
+                        : t('规则引擎', 'Heuristic')}
                     </Badge>
                   </div>
                   <div className="flex items-center gap-1">
@@ -777,21 +932,24 @@ export function TeamsTranscriptDialog() {
                       variant="ghost"
                       disabled={busy === 'summarize'}
                       onClick={() => void handleResummarize()}
-                      title="重新生成会议解读"
+                      title={t('重新生成会议解读', 'Regenerate meeting summary')}
                     >
                       <RefreshCw className={cn('size-3', busy === 'summarize' && 'animate-spin')} />
-                      重算
+                      {t('重算', 'Regenerate')}
                     </Button>
                     {active && (
                       <Button
                         size="xs"
                         variant="outline"
                         onClick={() =>
-                          void copyText(buildSummaryMarkdown(active, transcript), '会议纪要')
+                          void copyText(
+                            buildSummaryMarkdown(active, transcript, locale),
+                            t('会议纪要', 'Meeting Summary'),
+                          )
                         }
                       >
                         <Copy className="size-3" />
-                        复制纪要
+                        {t('复制纪要', 'Copy Summary')}
                       </Button>
                     )}
                   </div>
@@ -805,7 +963,7 @@ export function TeamsTranscriptDialog() {
                   )}
 
                   <section className="space-y-1.5 rounded-lg border bg-card p-3">
-                    <p className="font-semibold">核心概览</p>
+                    <p className="font-semibold">{t('核心概览', 'Overview')}</p>
                     <p className="leading-relaxed text-muted-foreground">
                       {transcript.summary.overview}
                     </p>
@@ -814,7 +972,9 @@ export function TeamsTranscriptDialog() {
                   {transcript.summary.key_decisions.length > 0 && (
                     <section className="space-y-1.5 rounded-lg border bg-card p-3">
                       <p className="font-semibold text-emerald-700 dark:text-emerald-300">
-                        关键决策（{transcript.summary.key_decisions.length}）
+                        {tf('关键决策（{count}）', 'Key Decisions ({count})', {
+                          count: transcript.summary.key_decisions.length,
+                        })}
                       </p>
                       <ul className="space-y-1.5 leading-relaxed text-muted-foreground">
                         {transcript.summary.key_decisions.map((item, i) => (
@@ -830,7 +990,9 @@ export function TeamsTranscriptDialog() {
                   {transcript.summary.action_items.length > 0 && (
                     <section className="space-y-1.5 rounded-lg border bg-card p-3">
                       <p className="font-semibold text-blue-700 dark:text-blue-300">
-                        行动待办（{transcript.summary.action_items.length}）
+                        {tf('行动待办（{count}）', 'Action Items ({count})', {
+                          count: transcript.summary.action_items.length,
+                        })}
                       </p>
                       <ul className="space-y-1.5 leading-relaxed text-muted-foreground">
                         {transcript.summary.action_items.map((item, i) => (
@@ -846,7 +1008,9 @@ export function TeamsTranscriptDialog() {
                   {transcript.summary.risks_and_followups.length > 0 && (
                     <section className="space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
                       <p className="font-semibold text-amber-800 dark:text-amber-300">
-                        风险与后续跟进（{transcript.summary.risks_and_followups.length}）
+                        {tf('风险与后续跟进（{count}）', 'Risks & Follow-ups ({count})', {
+                          count: transcript.summary.risks_and_followups.length,
+                        })}
                       </p>
                       <ul className="space-y-1.5 leading-relaxed text-muted-foreground">
                         {transcript.summary.risks_and_followups.map((item, i) => (
@@ -863,7 +1027,9 @@ export function TeamsTranscriptDialog() {
                     <section className="space-y-2 rounded-lg border bg-card p-3">
                       <p className="flex items-center gap-1.5 font-semibold">
                         <Users className="size-3.5 text-muted-foreground" />
-                        发言人分布（{transcript.summary.speakers.length} 人）
+                        {tf('发言人分布（{count} 人）', 'Speakers ({count})', {
+                          count: transcript.summary.speakers.length,
+                        })}
                       </p>
                       <div className="space-y-2">
                         {transcript.summary.speakers.slice(0, 8).map((sp) => {
@@ -873,7 +1039,10 @@ export function TeamsTranscriptDialog() {
                               <div className="flex items-center justify-between gap-2">
                                 <span className="truncate font-medium">{sp.name}</span>
                                 <span className="shrink-0 text-[11px] text-muted-foreground">
-                                  {sp.segments} 段 · {pct}%
+                                  {tf('{segments} 段 · {pct}%', '{segments} cues · {pct}%', {
+                                    segments: sp.segments,
+                                    pct,
+                                  })}
                                 </span>
                               </div>
                               <div className="h-1.5 overflow-hidden rounded-full bg-muted">

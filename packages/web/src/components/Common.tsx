@@ -15,6 +15,7 @@ import { openDiff, openPreview, openWatch, toast } from '@/store/appSlice';
 import { jumpToItem } from '@/store/finderSlice';
 import { openTeamsMeeting } from '@/store/teamsSlice';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
@@ -88,12 +89,13 @@ export function Segments({
   );
 }
 export function Empty({ children, busy = false }: { children: ReactNode; busy?: boolean }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
       {busy ? (
         <>
           <LoaderCircle className="size-4 animate-spin" />
-          正在加载…
+          {t('正在加载…', 'Loading…')}
         </>
       ) : (
         children
@@ -133,15 +135,17 @@ const ACTION_VARIANT: Record<
   云端同步: 'secondary',
 };
 export function Action({ actions }: { actions: string[] }) {
+  const { actionLabel } = useI18n();
   const label = getPrimaryAction(actions);
   return (
-    <Badge title={actions.join(' · ')} variant={ACTION_VARIANT[label]}>
-      {label}
+    <Badge title={actions.map((a) => actionLabel(a)).join(' · ')} variant={ACTION_VARIANT[label]}>
+      {actionLabel(label)}
     </Badge>
   );
 }
 export function Jump({ id }: { id: number }) {
   const d = useAppDispatch();
+  const { t } = useI18n();
   return (
     <Button
       size="xs"
@@ -154,20 +158,21 @@ export function Jump({ id }: { id: number }) {
       }}
     >
       <LocateFixed />
-      定位到云盘
+      {t('定位到云盘', 'Reveal in Drive')}
     </Button>
   );
 }
 export function Preview({
   id,
   path,
-  label = '预览',
+  label,
 }: {
   id: number;
   path?: string;
   label?: string;
 }) {
   const d = useAppDispatch();
+  const { t } = useI18n();
   return (
     <Button
       variant="ghost"
@@ -179,20 +184,21 @@ export function Preview({
       }}
     >
       <Eye />
-      {label}
+      {label ?? t('预览', 'Preview')}
     </Button>
   );
 }
 export function Diff({
   id,
   path,
-  label = '左右对比',
+  label,
 }: {
   id: number;
   path?: string;
   label?: string;
 }) {
   const d = useAppDispatch();
+  const { t } = useI18n();
   return (
     <Button
       variant="outline"
@@ -204,19 +210,20 @@ export function Diff({
       }}
     >
       <GitCompareArrows />
-      {label}
+      {label ?? t('左右对比', 'Diff')}
     </Button>
   );
 }
-export function TestPush({ label = '测试通知' }: { label?: string }) {
+export function TestPush({ label }: { label?: string }) {
   const watch = useAppSelector(
     (s) => s.watchlist.items.find((w) => !w.is_folder) ?? s.watchlist.items[0],
   );
   const d = useAppDispatch();
+  const { t } = useI18n();
   const [busy, set] = useState(false);
   async function test() {
     if (!watch) {
-      d(toast('请先在云盘目录树中关注一个项目'));
+      d(toast(t('请先在云盘目录树中关注一个项目', 'Watch a folder or file in Drive Explorer first')));
       return;
     }
     set(true);
@@ -237,16 +244,16 @@ export function TestPush({ label = '测试通知' }: { label?: string }) {
           scope_key: watch.scope_key,
           is_folder: !child && watch.is_folder,
           actions: ['内容变更'],
-          modified_by: '测试通知',
+          modified_by: t('测试通知', 'Test Notification'),
           size: child?.size ?? watch.size ?? 0,
           mtime: now,
           synced_at: now,
           anchor: Date.now(),
         },
       ]);
-      if (!result.watched_matches) d(toast('测试未匹配关注项目'));
+      if (!result.watched_matches) d(toast(t('测试未匹配关注项目', 'Simulated event did not match any watched item')));
     } catch {
-      d(toast('未能发送测试通知'));
+      d(toast(t('未能发送测试通知', 'Failed to send test notification')));
     } finally {
       set(false);
     }
@@ -254,7 +261,7 @@ export function TestPush({ label = '测试通知' }: { label?: string }) {
   return (
     <Button type="button" size="sm" variant="outline" disabled={busy} onClick={test}>
       <Radio />
-      {label}
+      {label ?? t('测试通知', 'Test Alert')}
     </Button>
   );
 }

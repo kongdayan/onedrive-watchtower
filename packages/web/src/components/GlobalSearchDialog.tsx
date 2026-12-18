@@ -39,6 +39,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { canDiff, cn, formatBytes } from '@/lib/utils';
+import { useI18n, type Locale } from '@/lib/i18n';
 
 type ScopeTab = 'all' | 'files' | 'teams';
 
@@ -46,19 +47,20 @@ const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
 
 const VIEW_COMMANDS: Array<{
   view: View;
-  label: string;
+  labelZh: string;
+  labelEn: string;
   keywords: string;
   shortcut: string;
   icon: typeof Activity;
 }> = [
-  { view: 'pulse', label: '业务脉搏', keywords: 'pulse 脉搏 tag 首页 概览', shortcut: 'G P', icon: Activity },
-  { view: 'matrix', label: '团队热力矩阵', keywords: 'matrix 热力 矩阵 成员 团队', shortcut: 'G M', icon: Grid2X2 },
-  { view: 'updates', label: '实时更新流', keywords: 'updates live 实时 更新 动态 流', shortcut: 'G U', icon: Zap },
-  { view: 'digest', label: '周报 / 简报', keywords: 'digest 周报 简报 晨会 汇报', shortcut: 'G D', icon: NotebookText },
-  { view: 'finder', label: 'OneDrive 云盘', keywords: 'finder onedrive 云盘 目录 文件', shortcut: 'G F', icon: FolderTree },
-  { view: 'teams', label: 'Teams 会议', keywords: 'teams 会议 录屏 逐字稿 transcript', shortcut: 'G T', icon: Video },
-  { view: 'watchlist', label: '已关注列表', keywords: 'watchlist 关注 收藏 tag 管理', shortcut: 'G W', icon: Star },
-  { view: 'settings', label: '数据源与配置', keywords: 'settings 配置 设置 路径 sharepoint', shortcut: 'G S', icon: Settings2 },
+  { view: 'pulse', labelZh: '业务脉搏', labelEn: 'Tag Pulse', keywords: 'pulse 脉搏 tag 首页 概览 dashboard', shortcut: 'G P', icon: Activity },
+  { view: 'matrix', labelZh: '团队热力矩阵', labelEn: 'Team Matrix', keywords: 'matrix 热力 矩阵 成员 团队 focus', shortcut: 'G M', icon: Grid2X2 },
+  { view: 'updates', labelZh: '实时更新流', labelEn: 'Live Feed', keywords: 'updates live 实时 更新 动态 流 feed', shortcut: 'G U', icon: Zap },
+  { view: 'digest', labelZh: '周报 / 简报', labelEn: 'Digest', keywords: 'digest 周报 简报 晨会 汇报 report', shortcut: 'G D', icon: NotebookText },
+  { view: 'finder', labelZh: 'OneDrive 云盘', labelEn: 'Drive Explorer', keywords: 'finder onedrive 云盘 目录 文件 drive', shortcut: 'G F', icon: FolderTree },
+  { view: 'teams', labelZh: 'Teams 会议', labelEn: 'Teams Meetings', keywords: 'teams 会议 录屏 逐字稿 transcript meeting', shortcut: 'G T', icon: Video },
+  { view: 'watchlist', labelZh: '已关注列表', labelEn: 'Watchlist', keywords: 'watchlist 关注 收藏 tag 管理 watch', shortcut: 'G W', icon: Star },
+  { view: 'settings', labelZh: '数据源与配置', labelEn: 'Settings', keywords: 'settings 配置 设置 路径 sharepoint sources', shortcut: 'G S', icon: Settings2 },
 ];
 
 function formatMeetingTime(iso: string, ms: number): string {
@@ -69,16 +71,17 @@ function formatMeetingTime(iso: string, ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function statusBadge(status: TeamsMeetingRecord['transcript_status']) {
+function statusBadge(status: TeamsMeetingRecord['transcript_status'], locale: Locale) {
+  const en = locale === 'en';
   switch (status) {
     case 'available':
-      return <Badge variant="success">有 Transcript</Badge>;
+      return <Badge variant="success">{en ? 'Transcript' : '有 Transcript'}</Badge>;
     case 'recap_pending':
-      return <Badge variant="warning">Recap 待查</Badge>;
+      return <Badge variant="warning">{en ? 'Recap Pending' : 'Recap 待查'}</Badge>;
     case 'recording_only':
-      return <Badge variant="secondary">仅录屏</Badge>;
+      return <Badge variant="secondary">{en ? 'Recording Only' : '仅录屏'}</Badge>;
     default:
-      return <Badge variant="outline">短片段</Badge>;
+      return <Badge variant="outline">{en ? 'Short Clip' : '短片段'}</Badge>;
   }
 }
 
@@ -89,6 +92,7 @@ type FlatRow =
 
 export function GlobalSearchDialog() {
   const d = useAppDispatch();
+  const { locale, isEn, t, tf } = useI18n();
   const open = useAppSelector((s) => s.app.searchOpen);
   const watches = useAppSelector((s) => s.watchlist.items);
   const teamsList = useAppSelector((s) => s.teams.data?.items ?? EMPTY_TEAMS);
@@ -153,7 +157,10 @@ export function GlobalSearchDialog() {
     if (!trimmed || tab !== 'all') return [];
     const q = trimmed.toLowerCase();
     return VIEW_COMMANDS.filter(
-      (v) => v.label.toLowerCase().includes(q) || v.keywords.toLowerCase().includes(q),
+      (v) =>
+        v.labelZh.toLowerCase().includes(q) ||
+        v.labelEn.toLowerCase().includes(q) ||
+        v.keywords.toLowerCase().includes(q),
     );
   }, [trimmed, tab]);
 
@@ -230,9 +237,14 @@ export function GlobalSearchDialog() {
   return (
     <Dialog open={open} onOpenChange={(v) => d(setSearchOpen(v))}>
       <DialogContent className="flex max-h-[82vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogTitle className="sr-only">全局快速搜索 OneDrive 文件、Teams 会议与页面</DialogTitle>
+        <DialogTitle className="sr-only">
+          {t('全局快速搜索 OneDrive 文件、Teams 会议与页面', 'Global Search for Drive Files, Teams Meetings & Views')}
+        </DialogTitle>
         <DialogDescription className="sr-only">
-          跨云盘目录索引、本地 Teams 会议逐字稿与页面导航的实时命令面板
+          {t(
+            '跨云盘目录索引、本地 Teams 会议逐字稿与页面导航的实时命令面板',
+            'Instant command palette across indexed drives, local Teams transcripts, and pages',
+          )}
         </DialogDescription>
 
         {/* Search Input Header */}
@@ -253,14 +265,17 @@ export function GlobalSearchDialog() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="搜索 OneDrive 文件/目录、Teams 会议或输入页面名跳转…"
+            placeholder={t(
+              '搜索 OneDrive 文件/目录、Teams 会议或输入页面名跳转…',
+              'Search OneDrive files, Teams meetings, or jump to a view…',
+            )}
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             autoComplete="off"
           />
           {query && (
             <button
               type="button"
-              aria-label="清空搜索词"
+              aria-label={t('清空搜索词', 'Clear search')}
               onClick={() => {
                 setQuery('');
                 inputRef.current?.focus();
@@ -274,12 +289,12 @@ export function GlobalSearchDialog() {
 
         {/* Scope Filter Pills */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-4 py-2 text-xs">
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="搜索范围">
+          <div className="flex items-center gap-1.5" role="tablist" aria-label={t('搜索范围', 'Search scope')}>
             {(
               [
-                ['all', `全部${trimmed ? ` (${matchedViews.length + fileResults.length + teamResults.length})` : ''}`],
-                ['files', `OneDrive 云盘${trimmed ? ` (${fileResults.length})` : ''}`],
-                ['teams', `Teams 会议${trimmed ? ` (${teamResults.length})` : ''}`],
+                ['all', `${t('全部', 'All')}${trimmed ? ` (${matchedViews.length + fileResults.length + teamResults.length})` : ''}`],
+                ['files', `${t('OneDrive 云盘', 'Drive Files')}${trimmed ? ` (${fileResults.length})` : ''}`],
+                ['teams', `${t('Teams 会议', 'Teams Meetings')}${trimmed ? ` (${teamResults.length})` : ''}`],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -303,7 +318,8 @@ export function GlobalSearchDialog() {
             ))}
           </div>
           <span className="text-[11px] text-muted-foreground">
-            {elapsedMs !== null ? `耗时 ${elapsedMs} ms · ` : ''}↑↓ 选择 · ↵ 打开 · Esc 关闭
+            {elapsedMs !== null ? tf('耗时 {ms} ms · ', '{ms} ms · ', { ms: elapsedMs }) : ''}
+            {t('↑↓ 选择 · ↵ 打开 · Esc 关闭', '↑↓ Select · ↵ Open · Esc Close')}
           </span>
         </div>
 
@@ -311,14 +327,14 @@ export function GlobalSearchDialog() {
         <div
           id="command-search-listbox"
           role="listbox"
-          aria-label="搜索结果"
+          aria-label={t('搜索结果', 'Search results')}
           className="min-h-0 flex-1 overflow-y-auto p-3"
         >
           {!trimmed ? (
             <div className="space-y-4">
               <div>
                 <p className="mb-2 px-2 text-[11px] font-medium text-muted-foreground">
-                  快捷入口
+                  {t('快捷入口', 'Quick Actions')}
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <button
@@ -331,7 +347,7 @@ export function GlobalSearchDialog() {
                     className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-left text-xs font-medium transition-colors hover:bg-accent"
                   >
                     <Clock className="size-4 shrink-0 text-blue-500" />
-                    <span>最近 72h 变动文件</span>
+                    <span>{t('最近 72h 变动文件', 'Changed in Last 72h')}</span>
                   </button>
                   <button
                     type="button"
@@ -343,7 +359,7 @@ export function GlobalSearchDialog() {
                     className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-left text-xs font-medium transition-colors hover:bg-accent"
                   >
                     <Database className="size-4 shrink-0 text-amber-500" />
-                    <span>大文件 &gt;50MB</span>
+                    <span>{t('大文件 >50MB', 'Large Files >50MB')}</span>
                   </button>
                   <button
                     type="button"
@@ -351,7 +367,7 @@ export function GlobalSearchDialog() {
                     className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-left text-xs font-medium transition-colors hover:bg-accent"
                   >
                     <Zap className="size-4 shrink-0 text-emerald-500" />
-                    <span>实时更新流</span>
+                    <span>{t('实时更新流', 'Live Feed')}</span>
                   </button>
                 </div>
               </div>
@@ -359,7 +375,7 @@ export function GlobalSearchDialog() {
               {watches.length > 0 && (
                 <div>
                   <p className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground">
-                    已关注快捷直达
+                    {t('已关注快捷直达', 'Watched Shortcuts')}
                   </p>
                   <div className="space-y-0.5">
                     {watches.slice(0, 5).map((w) => (
@@ -379,9 +395,9 @@ export function GlobalSearchDialog() {
                             {w.path}
                           </span>
                         </div>
-                        {w.tags.slice(0, 2).map((t) => (
-                          <Badge key={t} variant="secondary" className="text-[10px]">
-                            {t}
+                        {w.tags.slice(0, 2).map((tag) => (
+                          <Badge key={tag} variant="secondary" className="text-[10px]">
+                            {tag}
                           </Badge>
                         ))}
                       </button>
@@ -393,7 +409,7 @@ export function GlobalSearchDialog() {
               {teamsList.length > 0 && (
                 <div>
                   <p className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground">
-                    最近 Teams 会议
+                    {t('最近 Teams 会议', 'Recent Teams Meetings')}
                   </p>
                   <div className="space-y-0.5">
                     {teamsList.slice(0, 4).map((m) => (
@@ -412,7 +428,7 @@ export function GlobalSearchDialog() {
                             {m.organizer ? ` · ${m.organizer}` : ''}
                           </span>
                         </div>
-                        {statusBadge(m.transcript_status)}
+                        {statusBadge(m.transcript_status, locale)}
                       </button>
                     ))}
                   </div>
@@ -421,7 +437,7 @@ export function GlobalSearchDialog() {
             </div>
           ) : flatRows.length === 0 && !loading ? (
             <div className="py-12 text-center text-xs text-muted-foreground">
-              没有找到匹配「{trimmed}」的文件、会议记录或页面
+              {tf('没有找到匹配「{q}」的文件、会议记录或页面', 'No files, meetings, or views matching "{q}"', { q: trimmed })}
             </div>
           ) : (
             <div className="space-y-4">
@@ -429,7 +445,7 @@ export function GlobalSearchDialog() {
                 <div>
                   <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                     <Compass className="size-3.5" />
-                    页面直达（{matchedViews.length}）
+                    {tf('页面直达（{n}）', 'Views ({n})', { n: matchedViews.length })}
                   </div>
                   <div className="space-y-0.5">
                     {matchedViews.map((cmd) => {
@@ -463,7 +479,10 @@ export function GlobalSearchDialog() {
                         >
                           <div className="flex items-center gap-2">
                             <Icon className="size-4 text-blue-500" />
-                            <span className="font-medium">前往 {cmd.label}</span>
+                            <span className="font-medium">
+                              {t('前往 ', 'Go to ')}
+                              {isEn ? cmd.labelEn : cmd.labelZh}
+                            </span>
                           </div>
                           <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             {cmd.shortcut}
@@ -479,7 +498,7 @@ export function GlobalSearchDialog() {
                 <div>
                   <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                     <FolderTree className="size-3.5" />
-                    OneDrive 云盘（{visibleFiles.length}）
+                    {tf('OneDrive 云盘（{n}）', 'Drive Files ({n})', { n: visibleFiles.length })}
                   </div>
                   <div className="space-y-0.5">
                     {visibleFiles.map((item) => {
@@ -517,11 +536,17 @@ export function GlobalSearchDialog() {
                               <span className="truncate font-medium">{item.name}</span>
                               {!item.is_folder &&
                                 (item.materialized ? (
-                                  <span title="本地已同步（可离线访问）" className="inline-flex shrink-0">
+                                  <span
+                                    title={t('本地已同步（可离线访问）', 'Cached locally (available offline)')}
+                                    className="inline-flex shrink-0"
+                                  >
                                     <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
                                   </span>
                                 ) : (
-                                  <span title="仅在线可用（未占本地空间）" className="inline-flex shrink-0">
+                                  <span
+                                    title={t('仅在线可用（未占本地空间）', 'Online-only (zero local disk usage)')}
+                                    className="inline-flex shrink-0"
+                                  >
                                     <Cloud className="size-3 text-sky-500/85" />
                                   </span>
                                 ))}
@@ -543,7 +568,7 @@ export function GlobalSearchDialog() {
                                 }}
                               >
                                 <Eye className="size-3" />
-                                预览
+                                {t('预览', 'Preview')}
                               </Button>
                               <Button
                                 type="button"
@@ -556,7 +581,7 @@ export function GlobalSearchDialog() {
                                 }}
                               >
                                 <Columns2 className="size-3" />
-                                对比
+                                {t('对比', 'Diff')}
                               </Button>
                             </div>
                           )}
@@ -574,7 +599,7 @@ export function GlobalSearchDialog() {
                 <div>
                   <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                     <Video className="size-3.5" />
-                    Teams 会议与逐字稿（{visibleTeams.length}）
+                    {tf('Teams 会议与逐字稿（{n}）', 'Teams Meetings & Transcripts ({n})', { n: visibleTeams.length })}
                   </div>
                   <div className="space-y-0.5">
                     {visibleTeams.map((m) => {
@@ -628,7 +653,7 @@ export function GlobalSearchDialog() {
                             )}
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            {statusBadge(m.transcript_status)}
+                            {statusBadge(m.transcript_status, locale)}
                             {playUrl && (
                               <a
                                 href={playUrl}
@@ -637,7 +662,7 @@ export function GlobalSearchDialog() {
                                 onClick={(e) => e.stopPropagation()}
                                 className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] text-foreground hover:bg-accent"
                               >
-                                回放
+                                {t('回放', 'Play')}
                                 <ExternalLink className="size-3" />
                               </a>
                             )}
@@ -652,7 +677,7 @@ export function GlobalSearchDialog() {
                               }}
                             >
                               <FileText className="size-3" />
-                              解读
+                              {t('解读', 'Summary')}
                             </Button>
                           </div>
                         </div>

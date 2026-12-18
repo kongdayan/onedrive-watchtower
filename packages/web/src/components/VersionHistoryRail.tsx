@@ -9,6 +9,7 @@ import {
   Settings2,
 } from 'lucide-react';
 import type { CloudFileVersion, DiffStructuredSummary } from '@watchtower/shared';
+import { type Locale, useI18n } from '@/lib/i18n';
 import { cn, formatBytes } from '@/lib/utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -39,14 +40,19 @@ export interface VersionHistoryRailProps {
   onConfigureSharePoint: () => void;
 }
 
-function formatDayGroup(ts: number): string {
-  if (!ts) return '历史记录';
+function formatDayGroup(ts: number, locale: Locale): string {
+  if (!ts) return locale === 'en' ? 'History' : '历史记录';
   const d = new Date(ts * 1000);
   const now = new Date();
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '昨天';
+  if (diffDays === 0) return locale === 'en' ? 'Today' : '今天';
+  if (diffDays === 1) return locale === 'en' ? 'Yesterday' : '昨天';
+  if (locale === 'en') {
+    return d.getFullYear() === now.getFullYear()
+      ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  }
   const pad = (n: number) => String(n).padStart(2, '0');
   return d.getFullYear() === now.getFullYear()
     ? `${pad(d.getMonth() + 1)}月${pad(d.getDate())}日`
@@ -67,6 +73,7 @@ function SummaryBlock({
   summary: DiffStructuredSummary;
   evictNote?: string;
 }) {
+  const { t } = useI18n();
   const hasRisk =
     summary.decisions_and_risks &&
     !/^未发现明确|^正文为空/.test(summary.decisions_and_risks.trim());
@@ -75,16 +82,16 @@ function SummaryBlock({
       <div className="flex items-center justify-between gap-1.5">
         <span className="flex items-center gap-1 font-medium text-foreground">
           <ScanText className="size-3 text-primary" />
-          改动结论
+          {t('改动结论', 'Change Summary')}
         </span>
         <span className="text-[10px] text-muted-foreground">
-          {summary.mode === 'llm' ? `AI ${summary.model ?? ''}` : '规则摘要'}
+          {summary.mode === 'llm' ? `AI ${summary.model ?? ''}` : t('规则摘要', 'Rule Summary')}
         </span>
       </div>
       <p className="whitespace-pre-wrap break-words text-foreground/90">{summary.core_change}</p>
       {hasRisk && (
         <div className="rounded bg-amber-500/10 px-2 py-1 text-amber-800 dark:text-amber-300">
-          <b>决策 / 风险：</b>
+          <b>{t('决策 / 风险：', 'Decisions / Risks: ')}</b>
           {summary.decisions_and_risks}
         </div>
       )}
@@ -113,13 +120,14 @@ export function VersionHistoryRail({
   onCompareSibling,
   onConfigureSharePoint,
 }: VersionHistoryRailProps) {
+  const { locale, t, tf } = useI18n();
   const [customCompare, setCustomCompare] = useState(false);
   const [showSiblings, setShowSiblings] = useState(false);
 
   const grouped = useMemo(() => {
     const groups: Array<{ label: string; items: Array<{ v: CloudFileVersion; idx: number }> }> = [];
     versions.forEach((v, idx) => {
-      const label = formatDayGroup(v.created_at);
+      const label = formatDayGroup(v.created_at, locale);
       const last = groups[groups.length - 1];
       if (last && last.label === label) {
         last.items.push({ v, idx });
@@ -128,7 +136,7 @@ export function VersionHistoryRail({
       }
     });
     return groups;
-  }, [versions]);
+  }, [versions, locale]);
 
   return (
     <aside className="flex w-72 shrink-0 flex-col border-l bg-muted/15 xl:w-80">
@@ -136,7 +144,7 @@ export function VersionHistoryRail({
       <div className="flex shrink-0 items-center justify-between border-b px-3.5 py-2.5">
         <div className="flex items-center gap-1.5 text-xs font-semibold">
           <History className="size-3.5 text-primary" />
-          <span>版本历史</span>
+          <span>{t('版本历史', 'Version History')}</span>
           {versions.length > 0 && (
             <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
               {versions.length}
@@ -152,7 +160,7 @@ export function VersionHistoryRail({
           <div className="mb-2.5 space-y-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
             <p>{error}</p>
             <Button size="xs" variant="outline" className="h-6" onClick={onConfigureSharePoint}>
-              更新凭证
+              {t('更新凭证', 'Update Credentials')}
             </Button>
           </div>
         )}
@@ -212,12 +220,12 @@ export function VersionHistoryRail({
                                     variant="info"
                                     className="h-4 px-1 text-[10px] font-normal"
                                   >
-                                    当前
+                                    {t('当前', 'Current')}
                                   </Badge>
                                 )}
                                 {isBase && !isSelected && (
                                   <span className="text-[10px] font-normal text-sky-600 dark:text-sky-400">
-                                    对比基准
+                                    {t('对比基准', 'Baseline')}
                                   </span>
                                 )}
                               </span>
@@ -226,7 +234,9 @@ export function VersionHistoryRail({
                               </span>
                             </div>
                             <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                              <span className="truncate">{v.modified_by || '未知修改人'}</span>
+                              <span className="truncate">
+                                {v.modified_by || t('未知修改人', 'Unknown author')}
+                              </span>
                               {v.size > 0 && (
                                 <span className="shrink-0 tabular-nums">
                                   {formatBytes(v.size)}
@@ -236,8 +246,14 @@ export function VersionHistoryRail({
                             {isSelected && (
                               <div className="mt-1 text-[10px] text-primary/80">
                                 {activeBaseVersion
-                                  ? `对比 v${activeBaseVersion.version_label} → v${v.version_label}`
-                                  : '云端仅此 1 个版本（无更早历史）'}
+                                  ? tf('对比 v{from} → v{to}', 'Diff v{from} → v{to}', {
+                                      from: activeBaseVersion.version_label,
+                                      to: v.version_label,
+                                    })
+                                  : t(
+                                      '云端仅此 1 个版本（无更早历史）',
+                                      'Only 1 cloud version (no earlier history)',
+                                    )}
                               </div>
                             )}
                           </div>
@@ -260,7 +276,7 @@ export function VersionHistoryRail({
                 <div className="flex items-center justify-between px-1.5">
                   <span className="flex items-center gap-1 text-[11px] font-medium text-foreground">
                     <FileDiff className="size-3.5 text-primary" />
-                    与同目录其他文件对比
+                    {t('与同目录其他文件对比', 'Compare with another file')}
                   </span>
                   {versions.length > 1 && compareSiblingId === null && (
                     <button
@@ -268,12 +284,15 @@ export function VersionHistoryRail({
                       className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
                       onClick={() => setShowSiblings(false)}
                     >
-                      收起
+                      {t('收起', 'Collapse')}
                     </button>
                   )}
                 </div>
                 <p className="px-1.5 text-[10px] text-muted-foreground">
-                  适用于另存为 V1 / V2 或归档副本的跨文件左右对比：
+                  {t(
+                    '适用于另存为 V1 / V2 或归档副本的跨文件左右对比：',
+                    'Side-by-side diff for V1 / V2 copies or archived files in the same folder:',
+                  )}
                 </p>
                 <div className="space-y-1">
                   {siblings.slice(0, 8).map((s) => {
@@ -323,11 +342,13 @@ export function VersionHistoryRail({
               <div className="space-y-2 rounded-lg border border-dashed bg-background/70 p-3 text-xs text-muted-foreground">
                 <div className="flex items-center gap-1.5 font-medium text-foreground">
                   <Cloud className="size-3.5 text-sky-500" />
-                  开启云端时间轴
+                  {t('开启云端时间轴', 'Enable Cloud Timeline')}
                 </div>
                 <p className="leading-relaxed">
-                  配置 SharePoint 登录会话后，此处将像 Google Docs
-                  一样列出该文件的全部历史版本，点击任意时间点即可直出左右改动对比。
+                  {t(
+                    '配置 SharePoint 登录会话后，此处将像 Google Docs 一样列出该文件的全部历史版本，点击任意时间点即可直出左右改动对比。',
+                    'Configure a SharePoint session to list all cloud versions here like Google Docs — click any point in time for an instant side-by-side diff.',
+                  )}
                 </p>
                 <Button
                   size="xs"
@@ -336,7 +357,7 @@ export function VersionHistoryRail({
                   onClick={onConfigureSharePoint}
                 >
                   <Settings2 className="size-3.5" />
-                  前往配置 SharePoint
+                  {t('前往配置 SharePoint', 'Configure SharePoint')}
                 </Button>
               </div>
             )}
@@ -355,7 +376,9 @@ export function VersionHistoryRail({
               onClick={() => setShowSiblings(true)}
             >
               <FileDiff className="size-3.5" />
-              与同目录其他文件对比 ({siblings.length})
+              {tf('与同目录其他文件对比 ({n})', 'Compare with another file ({n})', {
+                n: siblings.length,
+              })}
             </Button>
           )}
           {versions.length > 2 && (!customCompare ? (
@@ -366,18 +389,18 @@ export function VersionHistoryRail({
               onClick={() => setCustomCompare(true)}
             >
               <GitCompareArrows className="size-3.5" />
-              自定义跨版本对比...
+              {t('自定义跨版本对比...', 'Custom version compare...')}
             </Button>
           ) : (
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-medium">跨版本对比</span>
+                <span className="font-medium">{t('跨版本对比', 'Custom Version Compare')}</span>
                 <button
                   type="button"
                   className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
                   onClick={() => setCustomCompare(false)}
                 >
-                  收起
+                  {t('收起', 'Collapse')}
                 </button>
               </div>
               <div className="space-y-1.5">
@@ -391,12 +414,15 @@ export function VersionHistoryRail({
                   }}
                 >
                   <SelectTrigger className="h-7 text-xs">
-                    <SelectValue placeholder="左侧基准版本" />
+                    <SelectValue placeholder={t('左侧基准版本', 'Left baseline version')} />
                   </SelectTrigger>
                   <SelectContent>
                     {versions.map((v) => (
                       <SelectItem key={`cb-${v.id}`} value={v.id}>
-                        旧：v{v.version_label} · {v.modified_by || '未知'}
+                        {tf('旧：v{ver} · {author}', 'Old: v{ver} · {author}', {
+                          ver: v.version_label,
+                          author: v.modified_by || t('未知', 'Unknown'),
+                        })}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -411,13 +437,16 @@ export function VersionHistoryRail({
                   }}
                 >
                   <SelectTrigger className="h-7 text-xs">
-                    <SelectValue placeholder="右侧目标版本" />
+                    <SelectValue placeholder={t('右侧目标版本', 'Right target version')} />
                   </SelectTrigger>
                   <SelectContent>
                     {versions.map((v) => (
                       <SelectItem key={`ct-${v.id}`} value={v.id}>
-                        新：v{v.version_label}
-                        {v.is_current ? ' (当前)' : ''} · {v.modified_by || '未知'}
+                        {tf('新：v{ver}{current} · {author}', 'New: v{ver}{current} · {author}', {
+                          ver: v.version_label,
+                          current: v.is_current ? t(' (当前)', ' (Current)') : '',
+                          author: v.modified_by || t('未知', 'Unknown'),
+                        })}
                       </SelectItem>
                     ))}
                   </SelectContent>

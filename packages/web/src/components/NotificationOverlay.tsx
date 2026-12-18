@@ -5,11 +5,13 @@ import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import type { RootState } from '@/store';
 import { dismiss, markRead, openDiff, openSettings } from '@/store/appSlice';
 import { cn, formatBytes, formatTimeShort } from '@/lib/utils';
+import { formatSharePointStatusMessage, useI18n } from '@/lib/i18n';
 import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 import { Action, Diff, Jump, Preview, Tags } from './Common';
 
 function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="space-y-2 text-xs">
       {e.matched_watches.map((w) => (
@@ -24,14 +26,14 @@ function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () =
         </div>
       ))}
       <div className="flex items-center gap-2">
-        {!e.is_read && <span className="size-1.5 shrink-0 rounded-full bg-red-500" title="未读" />}
+        {!e.is_read && <span className="size-1.5 shrink-0 rounded-full bg-red-500" title={t('未读', 'Unread')} />}
         <Action actions={e.actions} />
         <b className="truncate" title={e.path}>
           {e.name}
         </b>
       </div>
       <p className="truncate text-muted-foreground">
-        {e.modified_by || '未知修改人'} · {formatBytes(e.size)} · {formatTimeShort(e.synced_at)}
+        {e.modified_by || t('未知修改人', 'Unknown author')} · {formatBytes(e.size)} · {formatTimeShort(e.synced_at)}
       </p>
       {e.diff_summary && (
         <div className="space-y-1 rounded-lg border border-violet-500/20 bg-violet-500/[0.05] px-2.5 py-2 text-[11px] leading-relaxed">
@@ -39,7 +41,7 @@ function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () =
             <Sparkles className="mt-0.5 size-3 shrink-0 text-violet-500" />
             <span className="line-clamp-3">
               <b className="mr-1 text-violet-700 dark:text-violet-300">
-                {e.diff_mode === 'llm' ? 'AI 结论' : '改动摘要'}
+                {e.diff_mode === 'llm' ? t('AI 结论', 'AI Summary') : t('改动摘要', 'Diff Summary')}
               </b>
               {e.diff_summary}
             </span>
@@ -65,6 +67,7 @@ function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () =
 
 export function Notifications() {
   const d = useAppDispatch();
+  const { locale, t, tf } = useI18n();
   const { alerts, unreadWatched, sharepointStatus } = useAppSelector((s) => s.app);
   const [open, set] = useState(false);
   const spAlertState =
@@ -79,7 +82,7 @@ export function Notifications() {
   return (
     <Popover open={open} onOpenChange={set}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="通知" className="relative">
+        <Button variant="ghost" size="icon" aria-label={t('通知', 'Notifications')} className="relative">
           <Bell />
           {(unreadWatched > 0 || spAlertState) && (
             <span
@@ -93,7 +96,7 @@ export function Notifications() {
       </PopoverTrigger>
       <PopoverContent className="w-96 p-0">
         <div className="flex items-center justify-between border-b px-4 py-2.5">
-          <b>关注通知 · {unreadWatched} 未读</b>
+          <b>{tf('关注通知 · {n} 未读', 'Alerts · {n} unread', { n: unreadWatched })}</b>
           <Button
             variant="ghost"
             size="xs"
@@ -101,7 +104,7 @@ export function Notifications() {
             onClick={() => d(markRead())}
           >
             <CheckCheck />
-            全部已读
+            {t('全部已读', 'Mark all read')}
           </Button>
         </div>
         <div className="max-h-[65vh] divide-y overflow-auto">
@@ -119,13 +122,16 @@ export function Notifications() {
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="font-semibold">
                     {spAlertState === 'expired'
-                      ? 'SharePoint 登录态已过期'
-                      : 'SharePoint 登录态即将过期'}
+                      ? t('SharePoint 登录态已过期', 'SharePoint Session Expired')
+                      : t('SharePoint 登录态即将过期', 'SharePoint Session Expiring Soon')}
                   </p>
-                  <p className="leading-relaxed opacity-90">{sharepointStatus.message}</p>
+                  <p className="leading-relaxed opacity-90">
+                    {formatSharePointStatusMessage(sharepointStatus, locale)}
+                  </p>
                   {sharepointStatus.expires_at && (
                     <p className="text-[11px] opacity-75">
-                      预计到期：{formatTimeShort(sharepointStatus.expires_at)}
+                      {t('预计到期：', 'Expires: ')}
+                      {formatTimeShort(sharepointStatus.expires_at)}
                     </p>
                   )}
                 </div>
@@ -140,12 +146,12 @@ export function Notifications() {
                   set(false);
                 }}
               >
-                立即更新 Cookie
+                {t('立即更新 Cookie', 'Update Cookie Now')}
               </Button>
             </div>
           )}
           {!alerts.length && !spAlertState && (
-            <p className="sub p-5 text-center">暂无关注通知</p>
+            <p className="sub p-5 text-center">{t('暂无关注通知', 'No watched alerts yet')}</p>
           )}
           {alerts.map((e) => (
             <div

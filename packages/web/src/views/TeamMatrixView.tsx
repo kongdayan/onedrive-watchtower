@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { TeamMatrixCell } from '@watchtower/shared';
+import { UNTAGGED_LABEL, type TeamMatrixCell } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchTeamMatrix, setMatrixDays } from '@/store/pulseSlice';
 import { setActiveView } from '@/store/appSlice';
@@ -19,18 +19,21 @@ import {
 } from '@/components/ui/table';
 import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
 import { formatTimeShort } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 export function TeamMatrixView() {
   const d = useAppDispatch();
+  const { t, tf } = useI18n();
   const [cell, set] = useState<TeamMatrixCell>();
   const { matrixData: data, matrixDays: days, matrixLoading } = useAppSelector((s) => s.pulse);
+  const displayTag = (tag: string) => (tag === UNTAGGED_LABEL ? t(UNTAGGED_LABEL, 'Untagged') : tag);
   useEffect(() => {
     void d(fetchTeamMatrix());
   }, [d, days]);
   const colDefs = useMemo<ResizableColumnDef[]>(
     () => [
       { key: '__member__', defaultWidth: 230, minWidth: 160, maxWidth: 420 },
-      ...(data?.tags ?? []).map((t) => ({
-        key: t,
+      ...(data?.tags ?? []).map((tag) => ({
+        key: tag,
         defaultWidth: 136,
         minWidth: 96,
         maxWidth: 320,
@@ -47,22 +50,27 @@ export function TeamMatrixView() {
   return (
     <div className="page">
       <div className="heading">
-        <h2>人 × Tag 投入热力矩阵</h2>
+        <h2>{t('人 × Tag 投入热力矩阵', 'Team Focus Matrix')}</h2>
         <Segments
           options={[
-            ['7', '7 天'],
-            ['30', '30 天'],
-            ['90', '90 天'],
+            ['7', t('7 天', '7d')],
+            ['30', t('30 天', '30d')],
+            ['90', t('90 天', '90d')],
           ]}
           value={String(days)}
           onChange={(v) => d(setMatrixDays(v === '7' ? 7 : v === '30' ? 30 : 90))}
         />
       </div>
       <div className="heading sub">
-        <span>点击任意高亮格子，查看该成员在该业务方向下的详细变动文件。</span>
+        <span>
+          {t(
+            '点击任意高亮格子，查看该成员在该业务方向下的详细变动文件。',
+            'Click any highlighted cell to inspect files updated by that member under that tag.',
+          )}
+        </span>
         <span className="line">
           0 <span className="h-2 w-24 rounded bg-gradient-to-r from-blue-100 to-blue-700" />
-          {max} 次
+          {tf('{max} 次', max === 1 ? '{max} change' : '{max} changes', { max })}
         </span>
       </div>
       <Card className="max-h-[72vh] overflow-auto">
@@ -79,20 +87,20 @@ export function TeamMatrixView() {
                   onResizeWidth={(w) => setColumnWidth('__member__', w)}
                   onResetWidth={() => resetColumn('__member__')}
                 >
-                  成员 / 变动总数
+                  {t('成员 / 变动总数', 'Member / Changes')}
                 </TableHead>
-                {data.tags.map((t, idx) => (
+                {data.tags.map((tag, idx) => (
                   <TableHead
                     className="text-center"
-                    title={t}
-                    key={t}
+                    title={displayTag(tag)}
+                    key={tag}
                     resizable={idx < data.tags.length - 1}
                     minWidth={96}
                     maxWidth={320}
-                    onResizeWidth={(w) => setColumnWidth(t, w)}
-                    onResetWidth={() => resetColumn(t)}
+                    onResizeWidth={(w) => setColumnWidth(tag, w)}
+                    onResetWidth={() => resetColumn(tag)}
                   >
-                    {t}
+                    {displayTag(tag)}
                   </TableHead>
                 ))}
               </TableRow>
@@ -108,14 +116,20 @@ export function TeamMatrixView() {
                       <span className="sub">{m.total_changes}</span>
                     </div>
                   </TableCell>
-                  {data.tags.map((t) => {
-                    const c = lookup.get(JSON.stringify([m.name, t]));
+                  {data.tags.map((tag) => {
+                    const c = lookup.get(JSON.stringify([m.name, tag]));
                     const level = Math.sqrt((c?.change_count ?? 0) / max);
                     return (
-                      <TableCell key={t} className="px-2 py-1.5 first:pl-2 last:pr-3">
+                      <TableCell key={tag} className="px-2 py-1.5 first:pl-2 last:pr-3">
                         {c?.change_count ? (
                           <button
-                            title={m.name + ' · ' + t + ' · ' + c.file_count + ' 个文件'}
+                            title={tf(
+                              '{member} · {tag} · {files} 个文件',
+                              c.file_count === 1
+                                ? '{member} · {tag} · {files} file'
+                                : '{member} · {tag} · {files} files',
+                              { member: m.name, tag: displayTag(tag), files: c.file_count },
+                            )}
                             onClick={() => set(c)}
                             className="h-11 w-full rounded-md font-semibold hover:ring-2 hover:ring-blue-400"
                             style={{
@@ -140,9 +154,9 @@ export function TeamMatrixView() {
         ) : (
           <Empty busy={matrixLoading}>
             {data ? (
-              '当前时间段暂无成员变动'
+              t('当前时间段暂无成员变动', 'No member activity in this time range')
             ) : (
-              <Button onClick={() => d(fetchTeamMatrix())}>重试</Button>
+              <Button onClick={() => d(fetchTeamMatrix())}>{t('重试', 'Retry')}</Button>
             )}
           </Empty>
         )}
@@ -151,11 +165,21 @@ export function TeamMatrixView() {
         {cell && (
           <DialogContent className="left-auto right-0 top-0 flex h-dvh translate-x-0 translate-y-0 flex-col overflow-auto rounded-none">
             <DialogTitle className="break-all pr-6">
-              {cell.member} · {cell.tag}
+              {cell.member} · {displayTag(cell.tag)}
             </DialogTitle>
             <DialogDescription>
-              近 {days} 天变动 {cell.change_count} 次，共 {cell.file_count} 个文件，显示{' '}
-              {cell.top_files.length} 项
+              {tf(
+                '近 {days} 天变动 {changes} 次，共 {files} 个文件，显示 {shown} 项',
+                'Last {days}d: {changes} {changeWord} across {files} {fileWord}, showing {shown}',
+                {
+                  days,
+                  changes: cell.change_count,
+                  changeWord: cell.change_count === 1 ? 'change' : 'changes',
+                  files: cell.file_count,
+                  fileWord: cell.file_count === 1 ? 'file' : 'files',
+                  shown: cell.top_files.length,
+                },
+              )}
             </DialogDescription>
             {cell.file_count > cell.top_files.length && (
               <Button
@@ -165,10 +189,14 @@ export function TeamMatrixView() {
                   d(setActiveView('updates'));
                 }}
               >
-                前往实时更新流查看全部记录
+                {t('前往实时更新流查看全部记录', 'View all in Live Activity Feed')}
               </Button>
             )}
-            {!cell.file_count && <p className="sub">此时间段仅有文件夹变动。</p>}
+            {!cell.file_count && (
+              <p className="sub">
+                {t('此时间段仅有文件夹变动。', 'Only folder changes occurred in this period.')}
+              </p>
+            )}
             {cell.top_files.map((f, i) => (
               <div className="space-y-2 border-t pt-4" key={i}>
                 <b className="break-all">{f.name}</b>

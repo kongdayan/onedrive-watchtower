@@ -1,6 +1,7 @@
 import { useId, useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { Check, Plus, Tag, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 import {
   PRESET_TAG_SUGGESTIONS,
   mergeTags,
@@ -29,6 +30,7 @@ export function TagInput({
   placeholder,
   className,
 }: TagInputProps) {
+  const { t, tf } = useI18n();
   const autoId = useId();
   const inputId = id ?? autoId;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -136,7 +138,7 @@ export function TagInput({
             <span className="truncate">{tag}</span>
             <button
               type="button"
-              aria-label={`移除 Tag ${tag}`}
+              aria-label={tf('移除 Tag {tag}', 'Remove tag {tag}', { tag })}
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -160,14 +162,16 @@ export function TagInput({
           onBlur={handleBlur}
           placeholder={
             placeholder ??
-            (value.length ? '继续输入新 Tag…' : '输入 Tag 按 Enter / Tab，或点选下方已有标签')
+            (value.length
+              ? t('继续输入新 Tag…', 'Add another tag…')
+              : t('输入 Tag 按 Enter / Tab，或点选下方已有标签', 'Type tag and press Enter / Tab, or pick below'))
           }
           className="min-w-28 flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
         />
       </div>
 
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
-        <span>按</span>
+        <span>{t('按', 'Press')}</span>
         <kbd className="rounded border bg-muted px-1 py-px font-mono text-[10px] text-foreground/80">
           Enter
         </kbd>
@@ -175,13 +179,17 @@ export function TagInput({
         <kbd className="rounded border bg-muted px-1 py-px font-mono text-[10px] text-foreground/80">
           Tab
         </kbd>
-        <span>或逗号确认成胶囊，退格可删最后一个</span>
+        <span>{t('或逗号确认成胶囊，退格可删最后一个', 'or comma to add pill; Backspace removes last')}</span>
       </p>
 
       <div className="space-y-1.5 pt-0.5">
         <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
           <Tag className="size-3" />
-          <span>{hasExisting ? '已有 Tag（点击切换）' : '常用推荐（点击添加）'}</span>
+          <span>
+            {hasExisting
+              ? t('已有 Tag（点击切换）', 'Existing Tags (click to toggle)')
+              : t('常用推荐（点击添加）', 'Suggested Tags (click to add)')}
+          </span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {visibleSuggestions.map(({ tag, count }) => {
@@ -220,12 +228,16 @@ export function TagInput({
               className="inline-flex max-w-full items-center gap-1 rounded-full border border-dashed border-primary/50 bg-primary/5 px-2.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-primary/12"
             >
               <Plus className="size-3" />
-              <span className="truncate">创建「{trimmedDraft}」</span>
+              <span className="truncate">
+                {tf('创建「{name}」', 'Create "{name}"', { name: trimmedDraft })}
+              </span>
             </button>
           )}
 
           {!visibleSuggestions.length && !showQuickCreate && (
-            <span className="text-xs text-muted-foreground">该 Tag 已选中</span>
+            <span className="text-xs text-muted-foreground">
+              {t('该 Tag 已选中', 'Tag already selected')}
+            </span>
           )}
         </div>
       </div>
