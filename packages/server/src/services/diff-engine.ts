@@ -845,6 +845,68 @@ export async function generateStructuredSummary(
   return heuristic(input);
 }
 
+export async function testLlmConnection(
+  config: LlmConfig,
+): Promise<{ ok: boolean; message: string; latency_ms?: number }> {
+  const baseUrl = config.baseUrl.trim();
+  const model = config.model.trim();
+  const apiKey = config.apiKey.trim();
+  if (!baseUrl) return { ok: false, message: '请先填写接口地址（Base URL）' };
+  const parsed = URL.parse(baseUrl);
+  if (!parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password)
+    return { ok: false, message: '接口地址格式无效，仅支持 http(s) URL' };
+  if (!model) return { ok: false, message: '请先填写模型名称（Model）' };
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch(baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST',
+      signal: controller.signal,
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 16,
+        messages: [{ role: 'user', content: 'Reply OK' }],
+      }),
+    });
+    const latency_ms = Date.now() - started;
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => '')).slice(0, 140).trim();
+      return {
+        ok: false,
+        latency_ms,
+        message: `模型服务返回 HTTP ${response.status}${detail ? `：${detail}` : ''}`,
+      };
+    }
+    const body = (await response.json().catch(() => null)) as {
+      choices?: { message?: { content?: string } }[];
+    } | null;
+    if (!body?.choices?.length) {
+      return { ok: false, latency_ms, message: '模型接口响应格式不符合 OpenAI Chat Completions 规范' };
+    }
+    return {
+      ok: true,
+      latency_ms,
+      message: `连接成功 · 模型 ${model} 响应正常（${latency_ms} ms）`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error && error.name === 'AbortError'
+          ? '连接超时（12 秒），请检查网络或接口地址'
+          : `连接失败：${error instanceof Error ? error.message : '网络错误'}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function checkIsCloudOnlyDataless(filePath: string): Promise<boolean> {
   if (process.platform !== 'darwin') return false;
   try {
@@ -937,21 +999,56 @@ export async function previewDocument({
   stateDb,
   item,
   localFilePath,
+  siteUrl,
+  guid,
   settings,
   evictFn = evictFileToCloud,
 }: {
   stateDb: DatabaseSync;
   item: DiffItem;
   localFilePath: string | null;
+  siteUrl?: string;
+  guid?: string | null;
   settings: AppSettings;
   evictFn?: typeof evictFileToCloud;
 }): Promise<DocPreviewResult> {
-  const { buffer, wasCloudOnly, eviction } = await readAndEvictLocalFile({
-    item,
-    localFilePath,
-    settings,
-    evictFn,
-  });
+  const maxMb = settings.maxDiffFileSizeMb || 20;
+  const maxBytes = maxMb * 1024 ** 2;
+  const sp = settings.sharepoint;
+  const useSharePoint = Boolean(sp?.enabled && sp.credential.trim() && siteUrl && guid);
+
+  let buffer: Buffer;
+  let source: 'local' | 'sharepoint' = 'local';
+  let wasCloudOnly = false;
+  let eviction = { evicted: false, note: '' };
+
+  if (useSharePoint && sp && siteUrl && guid) {
+    const check = isDiffSupported(item.ext, item.size, maxMb);
+    if (!check.supported) throw new Error(check.reason ?? '不支持预览此文件');
+    const stub: CloudFileVersion = {
+      id: 'current',
+      version_label: '当前',
+      is_current: true,
+      created_at: Math.floor(Date.now() / 1000),
+      size: item.size,
+      modified_by: item.modified_by,
+      comment: '',
+    };
+    buffer = await downloadSharePointVersionBuffer(siteUrl, guid, stub, sp, maxBytes);
+    source = 'sharepoint';
+    eviction = { evicted: false, note: 'SharePoint 云端内存直读预览' };
+  } else {
+    const localRead = await readAndEvictLocalFile({
+      item,
+      localFilePath,
+      settings,
+      evictFn,
+    });
+    buffer = localRead.buffer;
+    wasCloudOnly = localRead.wasCloudOnly;
+    eviction = localRead.eviction;
+  }
+
   const extracted = await extractDocumentContent(item.ext, buffer);
   const previous = stateDb
     .prepare('SELECT text_content, updated_at, modified_by FROM doc_snapshots WHERE item_id=?')
@@ -984,6 +1081,7 @@ export async function previewDocument({
     size: item.size,
     modified_by: item.modified_by,
     previewed_at: Math.floor(Date.now() / 1000),
+    source,
     content,
     line_count: lineCount,
     truncated: extracted.text.length > PREVIEW_CACHE_LIMIT || extracted.text.length >= TEXT_LIMIT,

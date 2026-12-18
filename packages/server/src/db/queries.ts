@@ -2,6 +2,7 @@ import type { DatabaseSync as Db, SQLInputValue } from 'node:sqlite';
 import {
   getPrimaryAction,
   PRIMARY_ACTION_ORDER,
+  UNTAGGED_LABEL,
   type ChildrenResponse,
   type ItemDetailResponse,
   type MatchedWatch,
@@ -243,13 +244,72 @@ export function listWatchlist(state: Db, meta?: Db): WatchItem[] {
   ) SELECT w.*,coalesce(update_count,0) update_count,coalesce(unread_count,0) unread_count,coalesce(latest_update_at,0) latest_update_at
     FROM watchlist w LEFT JOIN stats ON wid=w.id ORDER BY updated_at DESC,w.id DESC`,
   ).map(watchFromRow);
-  if (meta) {
+  if (meta && list.length) {
     const query = meta.prepare(
       'SELECT size,total_files,total_folders,cloud_only_files,materialized,mtime,modified_by,ext FROM items WHERE id=?',
     );
     for (const w of list) {
       const item = query.get(w.item_id);
       if (item) Object.assign(w, item, { materialized: !!item.materialized });
+    }
+    const since = now() - 7 * 86400;
+    const liveCountByWatch = new Map<number, number>();
+    const liveItemsByWatch = new Map<number, Set<number>>();
+    for (const ev of rows<{
+      item_id: number;
+      scope_key: string;
+      path: string;
+      old_path: string;
+      ts: number;
+    }>(
+      state,
+      `SELECT item_id,scope_key,path,old_path,coalesce(nullif(synced_at,0),nullif(mtime,0),received_at) AS ts
+       FROM update_events WHERE synced_at>=? OR synced_at=0`,
+      since,
+    )) {
+      if (ev.ts < since) continue;
+      for (const m of matchEventToWatches(
+        ev.item_id,
+        ev.path,
+        ev.old_path,
+        list.filter((w) => !ev.scope_key || !w.scope_key || w.scope_key === ev.scope_key),
+      )) {
+        liveCountByWatch.set(m.watch_id, (liveCountByWatch.get(m.watch_id) ?? 0) + 1);
+        let seen = liveItemsByWatch.get(m.watch_id);
+        if (!seen) {
+          seen = new Set();
+          liveItemsByWatch.set(m.watch_id, seen);
+        }
+        seen.add(ev.item_id);
+      }
+    }
+    const roots = list.map((w) => ({
+      id: w.id,
+      item_id: w.item_id,
+      recursive: Number(w.is_folder && w.include_subfolders),
+    }));
+    const indexedByWatch = new Map<number, number>();
+    for (const r of rows<{ watch_id: number; id: number }>(
+      meta,
+      `WITH RECURSIVE tree(watch_id,id,recurse,depth) AS (
+         SELECT value->>'$.id', value->>'$.item_id', value->>'$.recursive', 0
+         FROM json_each(?)
+         UNION ALL
+         SELECT t.watch_id, i.id, i.is_folder, t.depth+1
+         FROM tree t JOIN items i ON i.parent_id=t.id
+         WHERE t.recurse=1 AND i.id<>t.id AND t.depth<512
+       )
+       SELECT DISTINCT t.watch_id, i.id
+       FROM tree t JOIN items i ON i.id=t.id
+       WHERE i.is_folder=0 AND i.last_change>=?`,
+      JSON.stringify(roots),
+      since,
+    )) {
+      if (liveItemsByWatch.get(r.watch_id)?.has(r.id)) continue;
+      indexedByWatch.set(r.watch_id, (indexedByWatch.get(r.watch_id) ?? 0) + 1);
+    }
+    for (const w of list) {
+      w.recent_7d_count = (liveCountByWatch.get(w.id) ?? 0) + (indexedByWatch.get(w.id) ?? 0);
     }
   }
   return list;
@@ -279,7 +339,7 @@ export function upsertWatchItem(state: Db, meta: Db, input: WatchInput): WatchIt
     input.tags === undefined ? (old?.tags_json ?? '[]') : JSON.stringify(normalizeTags(input.tags)),
     input.description?.trim() ?? old?.description ?? '',
     Number(input.include_subfolders ?? old?.include_subfolders ?? true),
-    input.silent_days ?? old?.silent_days ?? 7,
+    input.silent_days ?? old?.silent_days ?? 0,
     now(),
     now(),
   );
@@ -420,14 +480,21 @@ export function queryInfiniteUpdates(
   let cte = '';
   if (watchedOnly || tag) {
     live.push('is_watched=1');
+    const untagged = tag === UNTAGGED_LABEL;
     if (tag) {
-      live.push(
-        "EXISTS(SELECT 1 FROM json_each(matched_watches_json) m,json_each(m.value,'$.tags') t WHERE t.value=?)",
-      );
-      largs.push(tag);
+      if (untagged) {
+        live.push(
+          "EXISTS(SELECT 1 FROM json_each(matched_watches_json) m WHERE json_array_length(m.value,'$.tags')=0)",
+        );
+      } else {
+        live.push(
+          "EXISTS(SELECT 1 FROM json_each(matched_watches_json) m,json_each(m.value,'$.tags') t WHERE t.value=?)",
+        );
+        largs.push(tag);
+      }
     }
     const roots = list
-      .filter((w) => !tag || w.tags.includes(tag))
+      .filter((w) => !tag || (untagged ? w.tags.length === 0 : w.tags.includes(tag)))
       .map((w) => [w.item_id, Number(w.is_folder && w.include_subfolders)]);
     cte = `WITH RECURSIVE watched(id,expand) AS (
       SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)

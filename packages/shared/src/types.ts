@@ -1,3 +1,5 @@
+export const UNTAGGED_LABEL = '未分类';
+
 export type DriveAdapterType =
   | 'macos-onedrive-dbfs'
   | 'sync-engine-only'
@@ -130,6 +132,7 @@ export interface WatchItem {
   created_at: number;
   updated_at: number;
   update_count?: number;
+  recent_7d_count?: number;
   unread_count?: number;
   latest_update_at?: number;
   size?: number;
@@ -481,6 +484,7 @@ export interface DocPreviewResult {
   size: number;
   modified_by: string;
   previewed_at: number;
+  source?: 'local' | 'sharepoint';
   content: string;
   line_count: number;
   truncated: boolean;
@@ -505,6 +509,7 @@ export interface DigestRequest {
   tags?: string[];
   include_silent?: boolean;
   include_diffs?: boolean;
+  auto_analyze?: boolean;
 }
 
 export interface DigestResponse {
@@ -517,6 +522,7 @@ export interface DigestResponse {
     total_changes: number;
     contributors: number;
     silent_alerts: number;
+    analyzed_diffs?: number;
   };
 }
 

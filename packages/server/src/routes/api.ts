@@ -3,11 +3,13 @@ import type {
   AppSettings,
   CloudVersionsResponse,
   DigestRequest,
+  LlmConfig,
   SharePointAuthConfig,
   WatchItem,
+  WebhookConfig,
 } from '@watchtower/shared';
 import { discoverLocalDriveSources } from '../adapters/discovery.js';
-import { now, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
+import { now, openMetaDb, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import {
   deleteWatchItem,
   getScopesAndMeta,
@@ -30,8 +32,9 @@ import {
   getCachedDiffResult,
   isDiffSupported,
   previewDocument,
+  testLlmConnection,
 } from '../services/diff-engine.js';
-import { generateTagDigest, sendDigestWebhook } from '../services/digest.js';
+import { enrichDigestDiffs, generateTagDigest, sendDigestWebhook } from '../services/digest.js';
 import { loadSettings, saveSettings } from '../services/settings.js';
 import {
   extractSharePointGuid,
@@ -178,7 +181,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     const itemId = positiveInt(req.body?.item_id);
     if (!itemId) return reply.code(400).send({ message: '缺少有效的 item_id' });
     const silentDays =
-      req.body?.silent_days !== undefined ? intParam(req.body.silent_days, 7, 1, 365) : undefined;
+      req.body?.silent_days !== undefined ? intParam(req.body.silent_days, 0, 0, 365) : undefined;
     try {
       const result = withMetaDb(metaDbPath, (metaDb) =>
         withStateDb(stateDbPath, (stateDb) => {
@@ -338,7 +341,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     });
   });
 
-  app.get<{ Querystring: { window_days?: string; tags?: string } }>(
+  app.get<{ Querystring: { window_days?: string; tags?: string; hotspot_scope?: string } }>(
     '/api/analytics/tag-pulse',
     (req) => {
       const windowDays = intParam(req.query.window_days, 7, 1, 365);
@@ -349,6 +352,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
             .map((t) => t.trim())
             .filter(Boolean)
         : undefined;
+      const rawScope = stringParam(req.query.hotspot_scope);
+      const hotspotScope =
+        rawScope === 'all' || rawScope === 'watched' ? rawScope : undefined;
       return withMetaDb(metaDbPath, (metaDb) =>
         withStateDb(
           stateDbPath,
@@ -357,6 +363,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
             return computeTagPulse(stateDb, metaDb, {
               windowDays,
               tags,
+              hotspotScope,
               settings,
               perf: hub.getPerfMetrics(),
             });
@@ -529,7 +536,12 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
           if (!detail) return null;
           const settings = loadSettings(stateDb);
           const localFilePath = resolveLocalFilePath(settings, metaDb, itemId);
-          return { item: detail.item, settings, localFilePath };
+          const scopeRow = metaDb
+            .prepare('SELECT web_url FROM scopes WHERE scope_key=?')
+            .get(detail.item.scope_key);
+          const siteUrl = typeof scopeRow?.web_url === 'string' ? scopeRow.web_url : '';
+          const guid = extractSharePointGuid(detail.item.etag);
+          return { item: detail.item, settings, localFilePath, siteUrl, guid };
         },
         true,
       ),
@@ -552,6 +564,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
           content_hash: prepared.item.content_hash,
         },
         localFilePath: prepared.localFilePath,
+        siteUrl: prepared.siteUrl,
+        guid: prepared.guid,
         settings: prepared.settings,
       });
     } catch (error) {
@@ -698,7 +712,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     }
   });
 
-  app.post<{ Body: DigestRequest }>('/api/digest/generate', (req) => {
+  app.post<{ Body: DigestRequest }>('/api/digest/generate', async (req) => {
     const body = req.body ?? {};
     const request: DigestRequest = {
       window_days: intParam(body.window_days, 7, 1, 365),
@@ -707,14 +721,28 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
         : undefined,
       include_silent: body.include_silent !== false,
       include_diffs: body.include_diffs !== false,
+      auto_analyze: Boolean(body.auto_analyze),
     };
-    return withMetaDb(metaDbPath, (metaDb) =>
-      withStateDb(
-        stateDbPath,
-        (stateDb) => generateTagDigest(stateDb, metaDb, request, loadSettings(stateDb)),
-        true,
-      ),
-    );
+    const needWrite = Boolean(request.auto_analyze && request.include_diffs !== false);
+    const metaDb = openMetaDb(metaDbPath, true);
+    const stateDb = openStateDb(stateDbPath, !needWrite);
+    try {
+      const settings = loadSettings(stateDb);
+      const analyzedDiffs = needWrite
+        ? await enrichDigestDiffs(stateDb, metaDb, request, settings)
+        : 0;
+      const digest = generateTagDigest(stateDb, metaDb, request, settings);
+      return {
+        ...digest,
+        stats: {
+          ...digest.stats,
+          ...(analyzedDiffs > 0 ? { analyzed_diffs: analyzedDiffs } : {}),
+        },
+      };
+    } finally {
+      stateDb.close();
+      metaDb.close();
+    }
   });
 
   app.post<{ Body: { title?: string; markdown?: string } }>(
@@ -767,6 +795,33 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
           .send({ ok: false, message: '未检测到 SharePoint 站点地址，请先构建 OneDrive 目录快照' });
       }
       return testSharePointConnection(siteUrl, sp);
+    },
+  );
+
+  app.post<{ Body?: { llm?: Partial<LlmConfig> } }>('/api/settings/llm/test', async (req) => {
+    const saved = withStateDb(stateDbPath, loadSettings, true);
+    const llm: LlmConfig = {
+      ...saved.llm,
+      ...req.body?.llm,
+      enabled: true,
+    };
+    return testLlmConnection(llm);
+  });
+
+  app.post<{ Body?: { webhook?: Partial<WebhookConfig> } }>(
+    '/api/settings/webhook/test',
+    async (req) => {
+      const saved = withStateDb(stateDbPath, loadSettings, true);
+      const webhook: WebhookConfig = {
+        ...saved.webhook,
+        ...req.body?.webhook,
+        enabled: true,
+      };
+      return sendDigestWebhook(
+        webhook,
+        'Watchtower · Webhook 连接测试',
+        '这是一条来自 **Watchtower** 的测试消息，说明 Webhook 推送通道已正常打通。',
+      );
     },
   );
 

@@ -1,14 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type {
-  AppSettings,
-  HotspotFile,
-  PerfMetrics,
-  SilentAlert,
-  TagPulseCard,
-  TagPulseResponse,
-  TeamMatrixCell,
-  TeamMatrixResponse,
-  WatchItem,
+import {
+  UNTAGGED_LABEL,
+  type AppSettings,
+  type HotspotFile,
+  type PerfMetrics,
+  type SilentAlert,
+  type TagPulseCard,
+  type TagPulseResponse,
+  type TeamMatrixCell,
+  type TeamMatrixResponse,
+  type WatchItem,
 } from '@watchtower/shared';
 
 const DAY = 86400;
@@ -25,10 +26,16 @@ type Watch = Pick<
   | 'created_at'
   | 'is_folder'
   | 'include_subfolders'
-> & { latest: number };
+> & { groupTags: string[]; latest: number };
 type FileChange = TagPulseCard['recent_files'][number];
 type Change = FileChange & { tags: Set<string>; folder: boolean };
-type Options = { windowDays?: number; settings: AppSettings; perf: PerfMetrics; tags?: string[] };
+type Options = {
+  windowDays?: number;
+  settings: AppSettings;
+  perf: PerfMetrics;
+  tags?: string[];
+  hotspotScope?: 'watched' | 'all';
+};
 
 function stringList(json: unknown): string[] {
   try {
@@ -51,10 +58,17 @@ function stringList(json: unknown): string[] {
 function loadWatches(db: DatabaseSync, defaultDays: number, tags?: string[]) {
   const selected = tags && new Set(tags);
   const watches: Watch[] = [];
-  // Older watchlists have no silent_days column.
+  // Older watchlists have no silent_days column (undefined -> fallback to defaultDays);
+  // explicit 0 means silent alerts are turned off for that watch.
   for (const row of db.prepare('SELECT * FROM watchlist ORDER BY id').iterate()) {
     const labels = stringList(row.tags_json);
-    if (selected && !labels.some((t) => selected.has(t))) continue;
+    const groupTags = labels.length ? labels : [UNTAGGED_LABEL];
+    if (selected && !groupTags.some((t) => selected.has(t))) continue;
+    const rawSilent = row.silent_days;
+    const silentDays =
+      rawSilent === undefined || rawSilent === null
+        ? defaultDays
+        : Math.max(0, Number(rawSilent) || 0);
     watches.push({
       id: Number(row.id),
       item_id: Number(row.item_id),
@@ -64,9 +78,10 @@ function loadWatches(db: DatabaseSync, defaultDays: number, tags?: string[]) {
       description: String(row.description ?? ''),
       is_folder: Boolean(row.is_folder),
       tags: labels,
+      groupTags,
       include_subfolders: Boolean(row.include_subfolders),
       created_at: Number(row.created_at) || 0,
-      silent_days: Number(row.silent_days) > 0 ? Number(row.silent_days) : defaultDays,
+      silent_days: silentDays,
       latest: 0,
     });
   }
@@ -138,11 +153,14 @@ function collect(
   windowDays: number,
   settings?: AppSettings,
   selected?: string[],
+  hotspotScope?: 'watched' | 'all',
 ) {
   const now = Math.floor(Date.now() / 1000);
   const since = now - windowDays * DAY;
   const hotSince = now - (settings?.hotspotWindowHours || 48) * 3600;
   const watches = loadWatches(stateDb, settings?.defaultSilentDays || 7, selected);
+  const restrictHotspots =
+    hotspotScope === 'watched' || (hotspotScope === undefined && watches.length > 0);
   const byId = new Map(watches.map((w) => [w.id, w]));
   const match = watchMatcher(watches);
   const changes: Change[] = [];
@@ -162,8 +180,10 @@ function collect(
     const path = String(row.path);
     const matches = match(id, path, String(row.old_path ?? ''), String(row.scope_key ?? ''));
     for (const w of matches) w.latest = Math.max(ts, w.latest);
-    if (ts < cutoff || (!matches.size && (!settings || ts < hotSince))) continue;
-    const tags = new Set([...matches].flatMap((w) => w.tags));
+    if (ts < cutoff || (!matches.size && (!settings || ts < hotSince || restrictHotspots)))
+      continue;
+    const groupTags = new Set([...matches].flatMap((w) => w.groupTags));
+    const displayTags = new Set([...matches].flatMap((w) => w.tags));
     const actions = stringList(row.actions_json);
     const file: FileChange = {
       item_id: id,
@@ -177,7 +197,7 @@ function collect(
     };
     if (matches.size && ts >= since) {
       live.add(id);
-      changes.push({ ...file, tags, folder: Boolean(row.is_folder) });
+      changes.push({ ...file, tags: groupTags, folder: Boolean(row.is_folder) });
     }
     if (!settings || ts < hotSince || row.is_folder || (actions.length && !actions.some(isEdit)))
       continue;
@@ -205,7 +225,7 @@ function collect(
     entry.file.edit_count++;
     entry.watched ||= matches.size > 0;
     if (file.modified_by) entry.people.add(file.modified_by);
-    for (const tag of tags) entry.tags.add(tag);
+    for (const tag of displayTags) entry.tags.add(tag);
   }
   const roots = watches.map((w) => ({
     id: w.id,
@@ -243,14 +263,14 @@ function collect(
       metadata.set(id, change);
       changes.push(change);
     }
-    for (const tag of watch.tags) change.tags.add(tag);
+    for (const tag of watch.groupTags) change.tags.add(tag);
   }
-  // Older events only matter for quiet watches. Walk the timeline index until
-  // every watch has a newer timestamp than any remaining event.
-  if (settings && watches.some((w) => w.latest < cutoff)) {
+  // Older events only matter for quiet watches with silent alerting enabled.
+  if (settings && watches.some((w) => w.silent_days > 0 && w.latest < cutoff)) {
     const history = stateDb.prepare(`SELECT item_id,scope_key,path,old_path,synced_at
       FROM update_events WHERE synced_at>0 AND synced_at<? ORDER BY synced_at DESC`);
-    let oldest = watches.reduce((ts, w) => Math.min(ts, w.latest), cutoff);
+    const monitored = watches.filter((w) => w.silent_days > 0);
+    let oldest = monitored.reduce((ts, w) => Math.min(ts, w.latest), cutoff);
     for (const row of history.iterate(cutoff)) {
       const ts = Number(row.synced_at);
       if (ts <= oldest) break;
@@ -260,17 +280,20 @@ function collect(
         String(row.old_path ?? ''),
         String(row.scope_key ?? ''),
       )) {
-        if (ts <= w.latest) continue;
+        if (w.silent_days <= 0 || ts <= w.latest) continue;
         const wasOldest = w.latest === oldest;
         w.latest = ts;
-        if (wasOldest) oldest = watches.reduce((min, watch) => Math.min(min, watch.latest), ts);
+        if (wasOldest) oldest = monitored.reduce((min, watch) => Math.min(min, watch.latest), ts);
       }
     }
   }
   changes.sort((a, b) => b.synced_at - a.synced_at);
   const hotspots = [...hot.values()]
     .filter(
-      (h) => h.file.edit_count >= (settings?.hotspotMinEdits || 2) && (!selected || h.watched),
+      (h) =>
+        h.file.edit_count >= (settings?.hotspotMinEdits || 2) &&
+        (!selected || h.watched) &&
+        (!restrictHotspots || h.watched),
     )
     .sort(
       (a, b) =>
@@ -282,15 +305,19 @@ function collect(
   return { now, watches, changes, hotspots };
 }
 
-function groupByTag<T extends { tags: Iterable<string> }>(rows: T[]) {
+function groupByKey<T>(rows: T[], keys: (row: T) => Iterable<string>) {
   const result = new Map<string, T[]>();
   for (const row of rows)
-    for (const tag of row.tags) {
+    for (const tag of keys(row)) {
       const list = result.get(tag) ?? [];
       list.push(row);
       result.set(tag, list);
     }
   return result;
+}
+
+function groupByTag<T extends { tags: Iterable<string> }>(rows: T[]) {
+  return groupByKey(rows, (row) => row.tags);
 }
 
 function members(changes: Change[]) {
@@ -326,11 +353,12 @@ export function computeTagPulse(
     windowDays,
     options.settings,
     options.tags,
+    options.hotspotScope,
   );
   const midnight = new Date(now * 1000).setHours(0, 0, 0, 0) / 1000;
   const today = (c: Change) => c.synced_at >= midnight;
   const age = (ts: number) => (ts ? Math.max(0, Math.floor((now - ts) / DAY)) : 0);
-  const silent = (w: Watch) => age(w.latest || w.created_at) >= w.silent_days;
+  const silent = (w: Watch) => w.silent_days > 0 && age(w.latest || w.created_at) >= w.silent_days;
   const alerts: SilentAlert[] = watches
     .filter(silent)
     .map((w): SilentAlert => {
@@ -345,10 +373,7 @@ export function computeTagPulse(
         silent_days_threshold: w.silent_days,
         days_since_last_change: days,
         last_change_at: w.latest,
-        severity:
-          days >= 2 * w.silent_days || w.tags.some((t) => t === '高优跟踪' || t === '核心项目')
-            ? 'critical'
-            : 'warning',
+        severity: days >= 2 * w.silent_days ? 'critical' : 'warning',
       };
     })
     .sort(
@@ -359,10 +384,11 @@ export function computeTagPulse(
   const activity = groupByTag(changes);
   const hot = groupByTag(hotspots);
   const cards: TagPulseCard[] = [];
-  for (const [tag, group] of groupByTag(watches)) {
+  for (const [tag, group] of groupByKey(watches, (w) => w.groupTags)) {
     if (options.tags && !options.tags.includes(tag)) continue;
     const events = activity.get(tag) ?? [];
     const latest = group.reduce((ts, w) => Math.max(ts, w.latest), 0);
+    const monitored = group.filter((w) => w.silent_days > 0);
     cards.push({
       tag,
       watch_count: group.length,
@@ -374,13 +400,14 @@ export function computeTagPulse(
       active_members: members(events),
       latest_change_at: latest,
       days_since_last_change: age(latest || Math.max(...group.map((w) => w.created_at))),
-      is_silent: group.every(silent),
+      is_silent: monitored.length > 0 && monitored.every(silent),
       hotspot_count: hot.get(tag)?.length ?? 0,
       recent_files: recentFiles(events, 6),
     });
   }
   cards.sort(
     (a, b) =>
+      Number(a.tag === UNTAGGED_LABEL) - Number(b.tag === UNTAGGED_LABEL) ||
       b.window_changes - a.window_changes ||
       Number(b.is_silent) - Number(a.is_silent) ||
       a.tag.localeCompare(b.tag),
@@ -440,7 +467,9 @@ export function computeTeamFocusMatrix(
   return {
     window_days: days,
     members: contributors,
-    tags: [...groupByTag(watches).keys()].sort(),
+    tags: [...groupByKey(watches, (w) => w.groupTags).keys()].sort(
+      (a, b) => Number(a === UNTAGGED_LABEL) - Number(b === UNTAGGED_LABEL) || a.localeCompare(b),
+    ),
     cells,
   };
 }

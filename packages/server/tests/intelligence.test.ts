@@ -17,6 +17,8 @@ import {
   generateStructuredSummary,
   getCachedDiffResult,
   isDiffSupported,
+  previewDocument,
+  testLlmConnection,
   evictFileToCloud,
 } from '../src/services/diff-engine.js';
 import { computeSheetDiffs } from '../src/services/sheet-diff.js';
@@ -170,7 +172,7 @@ describe('Tag Pulse and Team Focus', () => {
       total_watched_items: 5,
       today_changes: 2,
       window_changes: 5,
-      hotspot_count: 2,
+      hotspot_count: 1,
       silent_alert_count: 3,
       active_member_count: 2,
     });
@@ -190,7 +192,13 @@ describe('Tag Pulse and Team Focus', () => {
       '/Else/moved.md',
       '/Launch/Design/spec.md',
     ]);
+    // Default hotspotScope='watched' excludes unwatched drive noise (item 10)
     expect(result.hotspots.map((h) => [h.item_id, h.edit_count, h.modifiers])).toEqual([
+      [3, 2, ['Ada']],
+    ]);
+    // Explicit hotspotScope='all' surfaces whole-drive hotspots too
+    const allHot = computeTagPulse(state, meta, { settings, perf, hotspotScope: 'all' });
+    expect(allHot.hotspots.map((h) => [h.item_id, h.edit_count, h.modifiers])).toEqual([
       [3, 2, ['Ada']],
       [10, 3, ['Chris']],
     ]);
@@ -199,9 +207,28 @@ describe('Tag Pulse and Team Focus', () => {
       result.silent_alerts.map((a) => [a.item_id, a.days_since_last_change, a.severity]),
     ).toEqual([
       [7, 14, 'critical'],
-      [6, 8, 'critical'],
+      [6, 8, 'warning'],
       [5, 6, 'warning'],
     ]);
+  });
+
+  it('disables silent alerts when silent_days is 0 and groups untagged watches under 未分类', () => {
+    watch(1, '/Reference', [], true, 0);
+    item(1, 0, 'Reference', 30 * day, '', true);
+    item(2, 1, 'guide.md', 60, 'Ada');
+    event(2, '/Reference/guide.md', 60, 'Ada');
+    const res = pulse();
+    expect(res.silent_alerts).toEqual([]);
+    expect(res.tags).toHaveLength(1);
+    expect(res.tags[0]).toMatchObject({
+      tag: '未分类',
+      watch_count: 1,
+      window_changes: 1,
+      is_silent: false,
+    });
+    const matrix = computeTeamFocusMatrix(state, meta, { windowDays: 7 });
+    expect(matrix.tags).toEqual(['未分类']);
+    expect(matrix.cells[0]).toMatchObject({ member: 'Ada', tag: '未分类', change_count: 1 });
   });
 
   it('checks history beyond the window and supports legacy thresholds, direct watches and disabled recursion', () => {
@@ -236,6 +263,7 @@ describe('Tag Pulse and Team Focus', () => {
     const result = computeTagPulse(state, meta, {
       settings: { ...settings, hotspotWindowHours: 1, hotspotMinEdits: 3 },
       perf,
+      hotspotScope: 'all',
     });
     expect(result.summary.window_changes).toBe(0);
     expect(result.hotspots).toMatchObject([{ edit_count: 3, tags: [] }]);
@@ -739,6 +767,41 @@ describe('digest and delivery', () => {
     );
     expect(diff.available_versions).toHaveLength(2);
     expect(getCachedDiffResult(state, 99198)?.source).toBe('sharepoint');
+
+    // SharePoint-unified previewDocument reads directly from RAM without any localFilePath
+    const preview = await previewDocument({
+      stateDb: state,
+      item: {
+        id: 99198,
+        name: 'Handover.docx',
+        path: '/AI Hub/Handover.docx',
+        ext: 'docx',
+        size: newBuf.length,
+        modified_by: 'Cat',
+        content_hash: 'h',
+      },
+      localFilePath: null,
+      siteUrl,
+      guid,
+      settings: { ...settings, sharepoint: spConfig },
+    });
+    expect(preview.source).toBe('sharepoint');
+    expect(preview.content).toContain('Owner: Cat');
+    expect(preview.was_cloud_only).toBe(false);
+
+    // LLM connection test validates config and reports latency on success
+    const llmMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'OK' } }] }));
+    vi.stubGlobal('fetch', llmMock);
+    const llmRes = await testLlmConnection({
+      enabled: true,
+      baseUrl: 'https://example.invalid/v1',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-test',
+    });
+    expect(llmRes.ok).toBe(true);
+    expect(llmRes.message).toContain('gpt-4o-mini');
   });
 
   it('formats Excel date styles and computes cell-level spreadsheet diffs with row alignment', async () => {

@@ -1,13 +1,140 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { AppSettings, DigestRequest, DigestResponse, WebhookConfig } from '@watchtower/shared';
 import { computeTagPulse } from './analytics.js';
-import { getCachedDiffResult } from './diff-engine.js';
+import {
+  analyzeSharePointVersionDiff,
+  getCachedDiffResult,
+  isDiffSupported,
+} from './diff-engine.js';
+import { extractSharePointGuid } from './sharepoint.js';
 
 function inline(value: string) {
   return value
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/([\\*_[\]<>~`|])/g, '\\$1');
+}
+
+const EMPTY_PERF = {
+  uptime_sec: 0,
+  rss_mb: 0,
+  heap_used_mb: 0,
+  total_requests: 0,
+  query_p50_ms: 0,
+  query_p95_ms: 0,
+  avg_query_ms: 0,
+  last_snapshot_ms: null,
+  indexed_nodes: 0,
+  sse_clients: 0,
+};
+
+/**
+ * Optionally analyzes up to `maxFiles` uncached recent files via SharePoint RAM diff
+ * so generated Manager Digests contain real change summaries even for files never opened manually.
+ */
+export async function enrichDigestDiffs(
+  stateDb: DatabaseSync,
+  metaDb: DatabaseSync,
+  req: DigestRequest,
+  settings: AppSettings,
+  maxFiles = 8,
+): Promise<number> {
+  if (req.include_diffs === false || !req.auto_analyze) return 0;
+  if (!settings.sharepoint?.enabled || !settings.sharepoint.credential.trim()) return 0;
+
+  const pulse = computeTagPulse(stateDb, metaDb, {
+    windowDays: req.window_days,
+    tags: req.tags,
+    settings,
+    perf: EMPTY_PERF,
+  });
+
+  const seen = new Set<number>();
+  const candidates: Array<{
+    id: number;
+    name: string;
+    path: string;
+    ext: string;
+    size: number;
+    modified_by: string;
+    content_hash: string;
+    siteUrl: string;
+    guid: string;
+  }> = [];
+
+  const scopeUrlStmt = metaDb.prepare('SELECT web_url FROM scopes WHERE scope_key=?');
+  const itemStmt = metaDb.prepare(
+    'SELECT id, scope_key, name, ext, size, modified_by, content_hash, etag, is_folder FROM items WHERE id=?',
+  );
+
+  for (const card of pulse.tags) {
+    for (const f of card.recent_files) {
+      if (candidates.length >= maxFiles) break;
+      if (seen.has(f.item_id)) continue;
+      seen.add(f.item_id);
+      if (getCachedDiffResult(stateDb, f.item_id)) continue;
+      const row = itemStmt.get(f.item_id) as
+        | {
+            id: number;
+            scope_key: string;
+            name: string;
+            ext: string;
+            size: number;
+            modified_by: string;
+            content_hash: string;
+            etag: string;
+            is_folder: number;
+          }
+        | undefined;
+      if (!row || row.is_folder) continue;
+      if (!isDiffSupported(row.ext, row.size, settings.maxDiffFileSizeMb || 20).supported) continue;
+      const guid = extractSharePointGuid(row.etag);
+      const scopeRow = scopeUrlStmt.get(row.scope_key) as { web_url?: string } | undefined;
+      const siteUrl = typeof scopeRow?.web_url === 'string' ? scopeRow.web_url : '';
+      if (!guid || !siteUrl) continue;
+      candidates.push({
+        id: row.id,
+        name: row.name,
+        path: f.path,
+        ext: row.ext,
+        size: row.size,
+        modified_by: row.modified_by || f.modified_by,
+        content_hash: row.content_hash,
+        siteUrl,
+        guid,
+      });
+    }
+    if (candidates.length >= maxFiles) break;
+  }
+
+  let analyzed = 0;
+  const concurrency = 3;
+  for (let i = 0; i < candidates.length; i += concurrency) {
+    const batch = candidates.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      batch.map((c) =>
+        analyzeSharePointVersionDiff({
+          stateDb,
+          item: {
+            id: c.id,
+            name: c.name,
+            path: c.path,
+            ext: c.ext,
+            size: c.size,
+            modified_by: c.modified_by,
+            content_hash: c.content_hash,
+          },
+          siteUrl: c.siteUrl,
+          guid: c.guid,
+          settings,
+        }),
+      ),
+    );
+    for (const r of settled) {
+      if (r.status === 'fulfilled') analyzed += 1;
+    }
+  }
+  return analyzed;
 }
 
 export function generateTagDigest(
@@ -21,18 +148,7 @@ export function generateTagDigest(
     tags: req.tags,
     settings,
     // The digest doesn't expose server telemetry.
-    perf: {
-      uptime_sec: 0,
-      rss_mb: 0,
-      heap_used_mb: 0,
-      total_requests: 0,
-      query_p50_ms: 0,
-      query_p95_ms: 0,
-      avg_query_ms: 0,
-      last_snapshot_ms: null,
-      indexed_nodes: 0,
-      sse_clients: 0,
-    },
+    perf: EMPTY_PERF,
   });
   const { summary, tags, window_days } = pulse;
   const alerts = req.include_silent === false ? [] : pulse.silent_alerts;
