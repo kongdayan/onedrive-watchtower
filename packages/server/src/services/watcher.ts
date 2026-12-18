@@ -5,7 +5,7 @@ import type { AppSettings, DriveSourceConfig, WatcherStatus } from '@watchtower/
 import { enabledSources } from '../adapters/common.js';
 import { getAdapter, type DriveAdapter } from '../adapters/index.js';
 import { pruneStateDb, withMetaDb, withStateDb } from '../db/database.js';
-import { lineage } from '../db/queries.js';
+import { getScopesAndMeta, lineage } from '../db/queries.js';
 import { loadSettings } from './settings.js';
 import type { SseHub } from './sse-hub.js';
 import { discoverLocalTeamsIndexedDbPath } from './teams-idb.js';
@@ -119,7 +119,21 @@ export class LiveWatcherService {
           ),
         )
       : {};
-    this.hub.setIndexedNodes(meta.total_nodes ?? 0);
+    let activeNodes = meta.total_nodes ?? 0;
+    if (existsSync(this.metaDbPath)) {
+      try {
+        activeNodes = withMetaDb(this.metaDbPath, (metaDb) =>
+          withStateDb(
+            this.stateDbPath,
+            (stateDb) => Number(getScopesAndMeta(metaDb, stateDb).meta.total_nodes) || 0,
+            true,
+          ),
+        );
+      } catch {
+        /* Fallback to meta.total_nodes if state DB is unavailable. */
+      }
+    }
+    this.hub.setIndexedNodes(activeNodes);
     for (const source of enabledSources(settings.driveSources)) {
       const saved = this.cursors[source.id] ?? meta['cursor:' + source.id];
       this.tasks.set(source.id, {
