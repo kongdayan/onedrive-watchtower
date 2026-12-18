@@ -393,10 +393,9 @@ export function SettingsView() {
                 )}
               </li>
               <li>
-                按 <code>⌥⌘I</code>（或 <code>F12</code>）打开开发者工具 → 切到 <b>Network</b> →
-                刷新页面 → 点击任意一条 <code>sharepoint.com</code> 请求 → 在{' '}
-                <b>Request Headers</b> 中复制整行 <code>Cookie</code> 值（含{' '}
-                <code>FedAuth=...; rtFa=...</code>）
+                可使用 <b>Cookie-Editor</b> 等浏览器插件直接导出 JSON 数组，或按{' '}
+                <code>⌥⌘I</code>（F12）→ <b>Network</b> 复制 <code>sharepoint.com</code> 请求头里的{' '}
+                <code>Cookie</code>（含 <code>FedAuth</code> 与 <code>rtFa</code>）
               </li>
               <li>粘贴到下方并点击「测试连接」，显示你的姓名与站点名称后保存即可。</li>
             </ol>
@@ -446,7 +445,7 @@ export function SettingsView() {
             <span>
               {sharepoint.authMode === 'bearer'
                 ? 'OAuth Bearer Access Token'
-                : 'SharePoint Cookie（支持直接粘贴 Request Header 中的 Cookie 或 FedAuth=...; rtFa=...）'}
+                : 'SharePoint Cookie（支持直接粘贴 Cookie-Editor 导出的 JSON 数组，或 FedAuth=...; rtFa=...）'}
             </span>
             {showSpCred ? (
               <Textarea

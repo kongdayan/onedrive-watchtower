@@ -635,6 +635,17 @@ describe('digest and delivery', () => {
       buildAuthHeaders({ enabled: true, authMode: 'cookie', credential: 'Cookie: FedAuth=abc; rtFa=xyz' }),
     ).toEqual({ Cookie: 'FedAuth=abc; rtFa=xyz' });
     expect(
+      buildAuthHeaders({
+        enabled: true,
+        authMode: 'cookie',
+        credential: JSON.stringify([
+          { domain: 'contoso.sharepoint.com', name: 'FedAuth', value: 'f1' },
+          { domain: '.sharepoint.com', name: 'rtFa', value: 'r2' },
+          { domain: 'other.example.com', name: 'ignore', value: 'x' },
+        ]),
+      }),
+    ).toEqual({ Cookie: 'FedAuth=f1; rtFa=r2' });
+    expect(
       buildAuthHeaders({ enabled: true, authMode: 'bearer', credential: 'Bearer tok123' }),
     ).toEqual({ Authorization: 'Bearer tok123' });
 

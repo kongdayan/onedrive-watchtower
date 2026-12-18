@@ -21,16 +21,48 @@ export function validateSharePointSiteUrl(rawUrl: string): URL {
   return parsed;
 }
 
+function parseCookieInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const pairs: string[] = [];
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Record<string, unknown>;
+          const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+          const value = typeof rec.value === 'string' ? rec.value : '';
+          const domain = typeof rec.domain === 'string' ? rec.domain.toLowerCase() : '';
+          if (!name || !value) continue;
+          if (domain && !domain.includes('sharepoint')) continue;
+          pairs.push(`${name}=${value}`);
+        }
+        if (pairs.length) return pairs.join('; ');
+      }
+    } catch {
+      /* Fall back to raw Cookie header parsing. */
+    }
+  }
+  return trimmed
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/^Cookie:\s*/i, '')
+    .trim();
+}
+
 export function buildAuthHeaders(config: SharePointAuthConfig): Record<string, string> {
-  const raw = config.credential.replace(/[\r\n]+/g, ' ').trim();
+  const raw = config.credential.trim();
   if (!raw) throw new Error('尚未配置 SharePoint 登录凭证（Cookie 或 Bearer Token）');
   if (config.authMode === 'bearer') {
-    const token = raw.replace(/^Bearer\s+/i, '').trim();
+    const token = raw
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/^Bearer\s+/i, '')
+      .trim();
     if (!token) throw new Error('Bearer Token 为空');
     return { Authorization: `Bearer ${token}` };
   }
-  const cookie = raw.replace(/^Cookie:\s*/i, '').trim();
-  if (!cookie) throw new Error('SharePoint Cookie 为空');
+  const cookie = parseCookieInput(raw);
+  if (!cookie) throw new Error('SharePoint Cookie 为空或未能从 JSON 中解析出有效 Cookie');
   return { Cookie: cookie };
 }
 
