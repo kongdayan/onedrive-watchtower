@@ -4,11 +4,12 @@ import type { UpdateEvent } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import type { RootState } from '@/store';
 import { dismiss, markRead } from '@/store/appSlice';
-import { formatBytes, formatTimeShort } from '@/lib/utils';
+import { cn, formatBytes, formatTimeShort } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 import { Action, Diff, Jump, Preview, Tags } from './Common';
-function Alert({ event: e }: { event: UpdateEvent }) {
+
+function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () => void }) {
   return (
     <div className="space-y-2 text-xs">
       {e.matched_watches.map((w) => (
@@ -17,20 +18,23 @@ function Alert({ event: e }: { event: UpdateEvent }) {
             <strong className="truncate text-amber-700 dark:text-amber-400">★ {w.name}</strong>
             <Tags tags={w.tags} />
           </div>
-          <p className="line-clamp-2 break-all text-muted-foreground">{w.description}</p>
+          {w.description && (
+            <p className="line-clamp-2 break-all text-muted-foreground">{w.description}</p>
+          )}
         </div>
       ))}
       <div className="flex items-center gap-2">
+        {!e.is_read && <span className="size-1.5 shrink-0 rounded-full bg-red-500" title="未读" />}
         <Action actions={e.actions} />
         <b className="truncate" title={e.path}>
           {e.name}
         </b>
       </div>
       <p className="truncate text-muted-foreground">
-        {e.modified_by} · {formatBytes(e.size)} · {formatTimeShort(e.synced_at)}
+        {e.modified_by || '未知修改人'} · {formatBytes(e.size)} · {formatTimeShort(e.synced_at)}
       </p>
       {!e.tombstoned && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" onClick={onInteract}>
           <Jump id={e.item_id} />
           {!e.is_folder && <Preview id={e.item_id} />}
           {!e.is_folder && <Diff id={e.item_id} />}
@@ -39,10 +43,16 @@ function Alert({ event: e }: { event: UpdateEvent }) {
     </div>
   );
 }
+
 export function Notifications() {
   const d = useAppDispatch();
   const { alerts, unreadWatched } = useAppSelector((s) => s.app);
   const [open, set] = useState(false);
+
+  function markSingleRead(e: UpdateEvent) {
+    if (!e.is_read && e.id > 0) void d(markRead([e.id]));
+  }
+
   return (
     <Popover open={open} onOpenChange={set}>
       <PopoverTrigger asChild>
@@ -53,19 +63,34 @@ export function Notifications() {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-96">
-        <div className="flex items-center justify-between border-b px-4 py-2">
+      <PopoverContent className="w-96 p-0">
+        <div className="flex items-center justify-between border-b px-4 py-2.5">
           <b>关注通知 · {unreadWatched} 未读</b>
-          <Button variant="ghost" size="xs" onClick={() => d(markRead())}>
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={unreadWatched === 0}
+            onClick={() => d(markRead())}
+          >
             <CheckCheck />
             全部已读
           </Button>
         </div>
         <div className="max-h-[65vh] divide-y overflow-auto">
-          {!alerts.length && <p className="p-5">暂无关注通知</p>}
+          {!alerts.length && <p className="sub p-5 text-center">暂无关注通知</p>}
           {alerts.map((e) => (
-            <div key={e.id} className="p-4" onClick={() => set(false)}>
-              <Alert event={e} />
+            <div
+              key={e.id}
+              className={cn(
+                'p-4 transition-colors',
+                e.is_read ? 'opacity-70 hover:opacity-100' : 'bg-primary/[0.03] hover:bg-primary/[0.06]',
+              )}
+              onClick={() => {
+                markSingleRead(e);
+                set(false);
+              }}
+            >
+              <Alert event={e} onInteract={() => markSingleRead(e)} />
             </div>
           ))}
         </div>
@@ -73,6 +98,7 @@ export function Notifications() {
     </Popover>
   );
 }
+
 function Banner({ item }: { item: RootState['app']['toasts'][number] }) {
   const d = useAppDispatch();
   useEffect(() => {
@@ -82,7 +108,12 @@ function Banner({ item }: { item: RootState['app']['toasts'][number] }) {
   return (
     <div
       className="pointer-events-auto relative rounded-xl border bg-popover p-4 pr-9 text-sm shadow-lg"
-      onClick={() => d(dismiss(item.id))}
+      onClick={() => {
+        if (item.alert && !item.alert.is_read && item.alert.id > 0) {
+          void d(markRead([item.alert.id]));
+        }
+        d(dismiss(item.id));
+      }}
     >
       <Button variant="ghost" size="icon" className="absolute right-1 top-1" aria-label="关闭通知">
         <X />
@@ -91,6 +122,7 @@ function Banner({ item }: { item: RootState['app']['toasts'][number] }) {
     </div>
   );
 }
+
 export function NotificationOverlay() {
   const items = useAppSelector((s) => s.app.toasts);
   return (

@@ -26,7 +26,7 @@ import {
   setOrdering,
   loadMore,
 } from '@/store/finderSlice';
-import { Choice, Empty, FileIcon, Segments, Tags } from '@/components/Common';
+import { Choice, Diff, Empty, FileIcon, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -131,10 +131,12 @@ function MillerColumn({
   column: c,
   index,
   watched,
+  maxDiffMb,
 }: {
   column: Column;
   index: number;
   watched: Set<number>;
+  maxDiffMb?: number;
 }) {
   const d = useAppDispatch();
   const [width, resize] = useState(242);
@@ -184,7 +186,9 @@ function MillerColumn({
               title={item.name}
               onClick={() => d(selectRow({ item, index }))}
               onDoubleClick={() => {
-                if (!item.is_folder) d(toast('只读模式，无法打开文件。浏览目录不会下载正文。'));
+                if (item.is_folder) return;
+                if (canDiff(item, maxDiffMb)) d(openDiff(item.id));
+                else d(toast('该文件类型或大小暂不支持在线预览/对比'));
               }}
             >
               <FileIcon folder={item.is_folder} />
@@ -243,6 +247,7 @@ export function VirtualFinderView() {
   } = useAppSelector((s) => s.finder);
   const scopes = useAppSelector((s) => s.app.scopes);
   const watches = useAppSelector((s) => s.watchlist.items);
+  const maxDiffMb = useAppSelector((s) => s.settings.settings?.maxDiffFileSizeMb);
   const watched = new Set(watches.map((w) => w.item_id));
   const pane = useRef<HTMLDivElement>(null);
   const scope = scopes.find((s) => s.scope_key === activeScopeKey) ?? scopes[0];
@@ -374,12 +379,22 @@ export function VirtualFinderView() {
       {smartMode ? (
         <div className="min-h-0 flex-1 overflow-auto bg-card">
           {searchResults.map((i) => (
-            <button
+            <div
               key={i.id}
-              className="flex w-full items-center gap-3 border-b px-5 py-3 text-left hover:bg-muted"
+              role="button"
+              tabIndex={0}
+              className="flex w-full cursor-pointer items-center gap-3 border-b px-5 py-3 text-left hover:bg-muted"
               onClick={() => d(jumpToItem(i.id))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  d(jumpToItem(i.id));
+                }
+              }}
               onDoubleClick={() => {
-                if (!i.is_folder) d(toast('只读模式，不会打开文件'));
+                if (i.is_folder) return;
+                if (canDiff(i, maxDiffMb)) d(openDiff(i.id));
+                else d(toast('该文件类型或大小暂不支持在线预览/对比'));
               }}
             >
               <FileIcon folder={i.is_folder} />
@@ -388,9 +403,15 @@ export function VirtualFinderView() {
                 <p className="sub truncate">{i.path}</p>
               </div>
               {watched.has(i.id) && <span className="text-amber-500">★</span>}
-              {formatBytes(i.size)}
+              {!i.is_folder && canDiff(i, maxDiffMb) && (
+                <div className="flex items-center gap-1 whitespace-nowrap">
+                  <Preview id={i.id} label="预览" />
+                  <Diff id={i.id} label="对比" />
+                </div>
+              )}
+              <span className="sub shrink-0">{formatBytes(i.size)}</span>
               <ChevronRight size={14} />
-            </button>
+            </div>
           ))}
           {!searchResults.length && <Empty busy={loading}>暂无结果</Empty>}
         </div>
@@ -403,7 +424,13 @@ export function VirtualFinderView() {
             className="flex min-w-0 flex-1 overflow-x-auto"
           >
             {columns.map((c, i) => (
-              <MillerColumn column={c} index={i} watched={watched} key={c.parent} />
+              <MillerColumn
+                column={c}
+                index={i}
+                watched={watched}
+                maxDiffMb={maxDiffMb}
+                key={c.parent}
+              />
             ))}
             {!columns.length && (
               <div className="m-auto">
@@ -433,7 +460,7 @@ export function VirtualFinderView() {
                     查看根目录与关注设置
                   </Button>
                 )}
-                <Empty>选择项目查看只读元数据</Empty>
+                <Empty>选择文件或文件夹查看详情</Empty>
               </div>
             )}
           </aside>
@@ -446,7 +473,7 @@ export function VirtualFinderView() {
             : [scope?.display_name, ...path].join(' / ')}
         </p>
         <span className="sub">
-          只读分栏 · {formatCount(scope?.total_files)} 文件 · {formatBytes(scope?.total_size ?? 0)}
+          目录分栏 · {formatCount(scope?.total_files)} 文件 · {formatBytes(scope?.total_size ?? 0)}
         </span>
       </footer>
     </div>

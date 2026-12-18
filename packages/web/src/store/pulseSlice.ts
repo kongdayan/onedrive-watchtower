@@ -3,6 +3,7 @@ import type { TagPulseResponse, TeamMatrixResponse } from '@watchtower/shared';
 import { api } from '@/api/client';
 interface Pulse {
   windowDays: 7 | 30;
+  hotspotScope: 'watched' | 'all';
   matrixDays: 7 | 30 | 90;
   pulseData: TagPulseResponse | null;
   matrixData: TeamMatrixResponse | null;
@@ -13,6 +14,7 @@ interface Pulse {
 }
 const initialState: Pulse = {
   windowDays: 7,
+  hotspotScope: 'watched',
   matrixDays: 7,
   pulseData: null,
   matrixData: null,
@@ -20,9 +22,10 @@ const initialState: Pulse = {
   matrixLoading: false,
 };
 const thunk = createAsyncThunk.withTypes<{ state: { pulse: Pulse } }>();
-export const fetchTagPulse = thunk('pulse/load', (_, ctx) =>
-  api.pulse(ctx.getState().pulse.windowDays),
-);
+export const fetchTagPulse = thunk('pulse/load', (_, ctx) => {
+  const { windowDays, hotspotScope } = ctx.getState().pulse;
+  return api.pulse(windowDays, hotspotScope);
+});
 export const fetchTeamMatrix = thunk('pulse/matrix', (_, ctx) =>
   api.matrix(ctx.getState().pulse.matrixDays),
 );
@@ -33,6 +36,9 @@ const pulseSlice = createSlice({
     setWindowDays(s, a: PayloadAction<Pulse['windowDays']>) {
       s.windowDays = a.payload;
       s.pulseData = null;
+    },
+    setHotspotScope(s, a: PayloadAction<Pulse['hotspotScope']>) {
+      s.hotspotScope = a.payload;
     },
     setMatrixDays(s, a: PayloadAction<Pulse['matrixDays']>) {
       s.matrixDays = a.payload;
@@ -68,5 +74,5 @@ const pulseSlice = createSlice({
       });
   },
 });
-export const { setWindowDays, setMatrixDays } = pulseSlice.actions;
+export const { setWindowDays, setHotspotScope, setMatrixDays } = pulseSlice.actions;
 export default pulseSlice.reducer;

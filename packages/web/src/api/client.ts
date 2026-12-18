@@ -8,6 +8,7 @@ import type {
   DocDiffResult,
   DocPreviewResult,
   ItemDetailResponse,
+  LlmConfig,
   PerfMetrics,
   RootsResponse,
   ScopeSummary,
@@ -21,6 +22,7 @@ import type {
   UpdatesPageResponse,
   WatcherStatus,
   WatchItem,
+  WebhookConfig,
 } from '@watchtower/shared';
 
 export type WatchInput = Pick<
@@ -93,7 +95,10 @@ export const api = {
   status: () => request<WatcherStatus>('watcher/status'),
   perf: () => request<PerfMetrics>('perf'),
   events: () => new EventSource('/api/events'),
-  pulse: (days: number) => request<TagPulseResponse>('analytics/tag-pulse?window_days=' + days),
+  pulse: (days: number, hotspotScope: 'watched' | 'all' = 'watched') =>
+    request<TagPulseResponse>(
+      query('analytics/tag-pulse', { window_days: days, hotspot_scope: hotspotScope }),
+    ),
   matrix: (days: number) =>
     request<TeamMatrixResponse>('analytics/team-matrix?window_days=' + days),
   diff: (id: number) =>
@@ -151,6 +156,14 @@ export const api = {
       user_email?: string;
       message: string;
     }>('settings/sharepoint/test', 'POST', body),
+  testLlm: (body: { llm?: Partial<LlmConfig> }) =>
+    request<{ ok: boolean; message: string; latency_ms?: number }>('settings/llm/test', 'POST', body),
+  testWebhook: (body: { webhook?: Partial<WebhookConfig> }) =>
+    request<{ ok: boolean; status?: number; message: string }>(
+      'settings/webhook/test',
+      'POST',
+      body,
+    ),
   discover: () => request<{ sources: DiscoveredDriveSource[] }>('settings/discover'),
   rebuild: () =>
     request<{ ok: boolean; duration_ms: number; total_nodes: number; scopes: ScopeSummary[] }>(

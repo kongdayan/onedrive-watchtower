@@ -1,11 +1,13 @@
-import { useState } from 'react';
-import type { WatchItem } from '@watchtower/shared';
+import { useMemo, useState } from 'react';
+import { UNTAGGED_LABEL, type WatchItem } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { removeWatch, setTagFilter, fetchWatchlist } from '@/store/watchlistSlice';
 import { openWatch, setActiveView } from '@/store/appSlice';
-import { Empty, FileIcon, Jump, Tags, TestPush } from '@/components/Common';
+import { Empty, FileIcon, Jump, Tags } from '@/components/Common';
+import { collectTagSuggestions } from '@/lib/tags';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
   DialogContent,
@@ -22,22 +24,29 @@ import {
   TableBody,
 } from '@/components/ui/table';
 import { formatBytes, formatCount } from '@/lib/utils';
+
 export function WatchlistView() {
   const d = useAppDispatch();
   const { items, tagFilter, ready } = useAppSelector((s) => s.watchlist);
   const [target, set] = useState<WatchItem>();
-  const tags = [...new Set(items.flatMap((w) => w.tags))];
-  const filtered = items.filter((w) => !tagFilter || w.tags.includes(tagFilter));
+  const tags = useMemo(() => {
+    const list = collectTagSuggestions(items).map((s) => s.tag);
+    if (items.some((w) => !w.tags.length)) list.push(UNTAGGED_LABEL);
+    return list;
+  }, [items]);
+  const filtered = items.filter((w) => {
+    if (!tagFilter) return true;
+    if (tagFilter === UNTAGGED_LABEL) return w.tags.length === 0;
+    return w.tags.includes(tagFilter);
+  });
+
   return (
     <div className="page">
       <div className="heading">
         <h2>已关注列表 · {filtered.length}</h2>
-        <div className="line">
-          <TestPush label="测试推送通知" />
-          <Button size="sm" onClick={() => d(setActiveView('finder'))}>
-            前往目录添加关注
-          </Button>
-        </div>
+        <Button size="sm" onClick={() => d(setActiveView('finder'))}>
+          前往目录添加关注
+        </Button>
       </div>
       <div className="line">
         {['', ...tags].map((t) => (
@@ -57,9 +66,9 @@ export function WatchlistView() {
           <TableHeader>
             <TableRow>
               <TableHead>名称与路径</TableHead>
-              <TableHead className="w-[21%]">Tag 与备注</TableHead>
-              <TableHead className="w-36">静默阈值</TableHead>
-              <TableHead className="w-28">容量 / 更新</TableHead>
+              <TableHead className="w-[22%]">Tag 与备注</TableHead>
+              <TableHead className="w-36">静默告警</TableHead>
+              <TableHead className="w-32">容量 / 近 7 天</TableHead>
               <TableHead className="w-60 text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -78,15 +87,29 @@ export function WatchlistView() {
                   </p>
                 </TableCell>
                 <TableCell>
-                  <Tags tags={w.tags} />
+                  {w.tags.length ? (
+                    <Tags tags={w.tags} />
+                  ) : (
+                    <Badge variant="outline" className="text-muted-foreground">
+                      {UNTAGGED_LABEL}
+                    </Badge>
+                  )}
                   <p className="sub mt-1 truncate" title={w.description}>
                     {w.description}
                   </p>
                 </TableCell>
-                <TableCell>{w.silent_days} 天无更新告警</TableCell>
+                <TableCell>
+                  {w.silent_days > 0 ? (
+                    <span>{w.silent_days} 天无更新告警</span>
+                  ) : (
+                    <span className="sub">已关闭</span>
+                  )}
+                </TableCell>
                 <TableCell>
                   {formatBytes(w.size ?? 0)}
-                  <p className="sub mt-1">{formatCount(w.update_count)} 次更新</p>
+                  <p className="sub mt-1">
+                    近 7 天 {formatCount(w.recent_7d_count ?? w.update_count)} 次变动
+                  </p>
                 </TableCell>
                 <TableCell>
                   <div className="flex justify-end">

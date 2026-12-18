@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { TagPulseCard as Pulse } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { fetchTagPulse, setWindowDays } from '@/store/pulseSlice';
+import { fetchTagPulse, setHotspotScope, setWindowDays } from '@/store/pulseSlice';
 import { defaultFilters, setFilters } from '@/store/updatesSlice';
 import { setActiveView, openDiff, openWatch } from '@/store/appSlice';
 import { Action, Diff, Empty, Jump, Preview, Segments, Tags } from '@/components/Common';
@@ -107,13 +107,14 @@ function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
 }
 export function TagPulseView() {
   const d = useAppDispatch();
-  const { windowDays: days, pulseData: data, loading } = useAppSelector((s) => s.pulse);
+  const { windowDays: days, hotspotScope, pulseData: data, loading } = useAppSelector(
+    (s) => s.pulse,
+  );
   const watches = useAppSelector((s) => s.watchlist.items);
   const hours = useAppSelector((s) => s.settings.settings?.hotspotWindowHours ?? 48);
-  const perf = useAppSelector((s) => s.app.perf) ?? data?.perf;
   useEffect(() => {
     void d(fetchTagPulse());
-  }, [d, days]);
+  }, [d, days, hotspotScope]);
   const s = data?.summary;
   const kpis = [
     ['关注 Tag', s?.total_tags, TagIcon],
@@ -254,10 +255,20 @@ export function TagPulseView() {
                 )}
               </section>
               <section>
-                <h3 className="line mb-3">
-                  <Flame className="size-4 text-orange-500" />
-                  {hours}h 热点文件
-                </h3>
+                <div className="heading mb-3">
+                  <h3 className="line">
+                    <Flame className="size-4 text-orange-500" />
+                    {hours}h 热点文件
+                  </h3>
+                  <Segments
+                    value={hotspotScope}
+                    options={[
+                      ['watched', '仅已关注'],
+                      ['all', '全盘'],
+                    ]}
+                    onChange={(v) => d(setHotspotScope(v === 'all' ? 'all' : 'watched'))}
+                  />
+                </div>
                 <Card className="divide-y">
                   {data.hotspots.map((f) => (
                     <div
@@ -278,25 +289,18 @@ export function TagPulseView() {
                       </div>
                     </div>
                   ))}
-                  {!data.hotspots.length && <p className="sub p-5">暂无反复编辑的文件</p>}
+                  {!data.hotspots.length && (
+                    <p className="sub p-5">
+                      {hotspotScope === 'watched'
+                        ? '已关注目录内暂无反复编辑的文件'
+                        : '暂无反复编辑的文件'}
+                    </p>
+                  )}
                 </Card>
               </section>
             </>
           )}
         </>
-      )}
-      {perf && (
-        <footer className="heading sub border-t pt-4">
-          <span>
-            查询 P50 / P95 {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
-          </span>
-          <span>索引节点 {formatCount(perf.indexed_nodes)}</span>
-          <span>RSS {perf.rss_mb.toFixed(1)} MB</span>
-          <span>
-            运行 {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
-          </span>
-          <span>SSE 客户端 {perf.sse_clients}</span>
-        </footer>
       )}
     </div>
   );

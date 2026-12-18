@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, isAnyOf, type PayloadAction } from '@reduxjs/toolkit';
 import {
   getPrimaryAction,
+  UNTAGGED_LABEL,
   type UpdateEvent,
   type UpdateFilterOptionsResponse,
 } from '@watchtower/shared';
@@ -79,7 +80,10 @@ const updatesSlice = createSlice({
             (!s.watchedOnly || e.is_watched) &&
             (!s.modifiedBy || s.modifiedBy === e.modified_by) &&
             (!s.action || getPrimaryAction(e.actions) === s.action) &&
-            (!s.tag || e.matched_watches.some((w) => w.tags.includes(s.tag))),
+            (!s.tag ||
+              (s.tag === UNTAGGED_LABEL
+                ? e.matched_watches.some((w) => w.tags.length === 0)
+                : e.matched_watches.some((w) => w.tags.includes(s.tag)))),
         ),
         s.items,
       );
@@ -111,9 +115,11 @@ const updatesSlice = createSlice({
       .addCase(fetchUpdateFilters.fulfilled, (s, a) => {
         s.filterOptions = a.payload;
       })
-      .addCase(markRead.fulfilled, (s) => {
+      .addCase(markRead.fulfilled, (s, a) => {
+        const ids = a.meta.arg;
+        const target = ids?.length ? new Set(ids) : null;
         s.items.forEach((e) => {
-          if (e.is_watched) e.is_read = true;
+          if (e.is_watched && (!target || target.has(e.id))) e.is_read = true;
         });
       })
       .addMatcher(isAnyOf(fetchUpdatesInitial.fulfilled, fetchUpdatesMore.fulfilled), (s, a) => {

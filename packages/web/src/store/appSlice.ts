@@ -53,7 +53,7 @@ export const fetchAlerts = createAsyncThunk(
   'app/alerts',
   async () => (await api.updates({ watchedOnly: true, modifiedBy: '', action: '', tag: '' })).items,
 );
-export const markRead = createAsyncThunk('app/read', () => api.read());
+export const markRead = createAsyncThunk('app/read', (ids?: number[]) => api.read(ids));
 function mergeAlerts(state: AppState, events: UpdateEvent[]) {
   state.alerts = [...new Map([...events, ...state.alerts].map((e) => [e.id, e])).values()]
     .sort((a, b) => b.id - a.id)
@@ -128,10 +128,19 @@ const appSlice = createSlice({
       .addCase(fetchAlerts.fulfilled, (s, a) => mergeAlerts(s, a.payload))
       .addCase(markRead.fulfilled, (s, a) => {
         s.unreadWatched = a.payload.unread_watched;
-        s.alerts.forEach((e) => {
-          e.is_read = true;
-        });
-        s.toasts = s.toasts.filter((t) => !t.alert);
+        const ids = a.meta.arg;
+        if (ids?.length) {
+          const target = new Set(ids);
+          s.alerts.forEach((e) => {
+            if (target.has(e.id)) e.is_read = true;
+          });
+          s.toasts = s.toasts.filter((t) => !t.alert || !target.has(t.alert.id));
+        } else {
+          s.alerts.forEach((e) => {
+            e.is_read = true;
+          });
+          s.toasts = s.toasts.filter((t) => !t.alert);
+        }
       })
       .addMatcher(isRejected, (s, a) => {
         if (!a.meta.aborted && !a.meta.condition)

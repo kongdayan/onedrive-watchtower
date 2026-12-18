@@ -223,7 +223,7 @@ export function TestPush({ label = '测试通知' }: { label?: string }) {
     }
   }
   return (
-    <Button size="sm" variant="outline" disabled={busy} onClick={test}>
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={test}>
       <Radio />
       {label}
     </Button>

@@ -144,7 +144,7 @@ export function App() {
             {[
               ['索引节点', formatCount(perf?.indexed_nodes)],
               ['仅云端', files ? ((100 * cloud) / files).toFixed(1) + '%' : '—'],
-              ['查询 P95', perf ? perf.query_p95_ms + ' ms' : '—'],
+              ['关注项目', formatCount(count)],
             ].map(([key, value]) => (
               <div className="flex justify-between" key={key}>
                 <span className="text-muted-foreground">{key}</span>

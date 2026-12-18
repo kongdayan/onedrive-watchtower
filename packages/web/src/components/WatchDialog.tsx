@@ -32,7 +32,10 @@ function WatchForm({
   const [tagDraft, setTagDraft] = useState('');
   const [desc, setDesc] = useState(existing?.description ?? '');
   const [recursive, setRecursive] = useState(existing?.include_subfolders ?? true);
-  const [days, setDays] = useState(String(existing?.silent_days ?? defaults ?? 7));
+  const [silentEnabled, setSilentEnabled] = useState((existing?.silent_days ?? 0) > 0);
+  const [days, setDays] = useState(
+    String((existing?.silent_days && existing.silent_days > 0 ? existing.silent_days : defaults) ?? 7),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const folder = existing?.is_folder ?? target.is_folder;
@@ -55,7 +58,7 @@ function WatchForm({
             tags: finalTags,
             description: desc,
             include_subfolders: folder && recursive,
-            silent_days: Number(days),
+            silent_days: silentEnabled ? Math.max(1, Number(days) || 7) : 0,
           }),
         );
         setBusy(false);
@@ -84,17 +87,34 @@ function WatchForm({
         <Textarea className="font-normal" value={desc} onChange={(e) => setDesc(e.target.value)} />
       </label>
       {folder && <Toggle label="包含子文件夹" checked={recursive} onChange={setRecursive} />}
-      <label className="block space-y-1.5 text-sm font-medium">
-        <span>连续多少天无更新时告警</span>
-        <Input
-          className="font-normal"
-          type="number"
-          min={1}
-          required
-          value={days}
-          onChange={(e) => setDays(e.target.value)}
+      <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
+        <Toggle
+          label="启用无更新静默告警"
+          checked={silentEnabled}
+          onChange={setSilentEnabled}
         />
-      </label>
+        {silentEnabled ? (
+          <label className="flex items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
+            <span>连续无更新天数阈值</span>
+            <div className="flex items-center gap-1.5">
+              <Input
+                className="h-8 w-20 font-normal text-foreground"
+                type="number"
+                min={1}
+                max={365}
+                required
+                value={days}
+                onChange={(e) => setDays(e.target.value)}
+              />
+              <span>天</span>
+            </div>
+          </label>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            默认关闭。仅适合需要定期交付更新的项目目录，参考资料或归档目录建议保持关闭。
+          </p>
+        )}
+      </div>
       {error && (
         <p role="alert" className="text-sm text-red-500">
           {error}

@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { Zap, CheckCheck, X, Star } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
+import { Zap, CheckCheck, Star } from 'lucide-react';
+import { UNTAGGED_LABEL } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
   defaultFilters,
@@ -10,7 +11,8 @@ import {
 } from '@/store/updatesSlice';
 import { markRead, toast } from '@/store/appSlice';
 import { jumpToItem } from '@/store/finderSlice';
-import { Action, Choice, Diff, Empty, FileIcon, Preview, Segments, TestPush } from '@/components/Common';
+import { Action, Choice, Diff, Empty, FileIcon, Preview, Segments } from '@/components/Common';
+import { collectTagSuggestions } from '@/lib/tags';
 import {
   Table,
   TableHead,
@@ -39,6 +41,12 @@ export function LiveUpdatesView() {
   } = useAppSelector((s) => s.updates);
   const connected = useAppSelector((s) => s.app.sseConnected);
   const limit = useAppSelector((s) => s.settings.settings?.maxDiffFileSizeMb);
+  const watches = useAppSelector((s) => s.watchlist.items);
+  const availableTags = useMemo(() => {
+    const list = collectTagSuggestions(watches).map((s) => s.tag);
+    if (watches.some((w) => !w.tags.length)) list.push(UNTAGGED_LABEL);
+    return list;
+  }, [watches]);
   const root = useRef<HTMLDivElement>(null),
     target = useRef<HTMLTableRowElement>(null);
   useEffect(() => {
@@ -97,8 +105,7 @@ export function LiveUpdatesView() {
             </span>
           </div>
           <div className="line">
-            <TestPush />
-            <Button size="sm" onClick={() => d(markRead())}>
+            <Button size="sm" variant="outline" onClick={() => d(markRead())}>
               <CheckCheck />
               全部已读
             </Button>
@@ -125,14 +132,12 @@ export function LiveUpdatesView() {
             )}
             onChange={(v) => d(setFilters({ action: v }))}
           />
-          {tag && (
-            <Button size="xs" variant="secondary" onClick={() => d(setFilters({ tag: '' }))}>
-              <span className="max-w-32 truncate" title={tag}>
-                # {tag}
-              </span>
-              <X />
-            </Button>
-          )}
+          <Choice
+            label="业务 Tag"
+            value={tag}
+            options={options('全部业务 Tag', availableTags, tag)}
+            onChange={(v) => d(setFilters({ tag: v }))}
+          />
           <Segments
             value={watchedOnly ? 'yes' : 'no'}
             options={[
