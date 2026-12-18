@@ -200,6 +200,11 @@ function friendlyTenantLabel(org: string): string {
   return org.replace(/365$/i, '').replace(/apc$/i, '').toUpperCase() || org;
 }
 
+function normalizeSharePointUrl(raw: string): string {
+  if (!raw) return '';
+  return raw.includes(' ') ? encodeURI(raw) : raw;
+}
+
 export function buildTeamsMeetingRecapUrl(input: {
   driveId: string;
   driveItemId: string;
@@ -736,6 +741,8 @@ export function extractTeamsMeetingsFromLoadedIdb(loaded: LoadedTeamsIdb): Teams
         ? `${siteBase}/_api/v2.1/drives/${d.driveId}/items/${d.driveItemId}/versions/current/media/transcripts`
         : '';
 
+    const recordingShareUrl = normalizeSharePointUrl(d.recordingShareUrl);
+    const recordingWebUrl = normalizeSharePointUrl(d.recordingWebUrl);
     const effectiveTenantId =
       d.tenantId || (storageBucket !== 'ExternalTenant' ? homeTenantId : '');
     const teamsRecapUrl =
@@ -744,8 +751,8 @@ export function extractTeamsMeetingsFromLoadedIdb(loaded: LoadedTeamsIdb): Teams
         ? buildTeamsMeetingRecapUrl({
             driveId: d.driveId,
             driveItemId: d.driveItemId,
-            sitePath: d.recordingShareUrl || d.recordingWebUrl,
-            fileUrl: d.recordingWebUrl || d.recordingShareUrl,
+            sitePath: recordingShareUrl || recordingWebUrl,
+            fileUrl: recordingWebUrl || recordingShareUrl,
             iCalUid: d.iCalUid,
             threadId: d.conversationId,
             organizerId: d.organizerId,
@@ -780,8 +787,8 @@ export function extractTeamsMeetingsFromLoadedIdb(loaded: LoadedTeamsIdb): Teams
       storage_type: d.storageType,
       storage_bucket: storageBucket,
       tenant_label: tenantLabel,
-      recording_share_url: d.recordingShareUrl,
-      recording_web_url: d.recordingWebUrl,
+      recording_share_url: recordingShareUrl,
+      recording_web_url: recordingWebUrl,
       teams_recap_url: teamsRecapUrl,
       transcript_api_url: d.transcriptApiUrl,
       transcript_list_api_url: transcriptListApiUrl,

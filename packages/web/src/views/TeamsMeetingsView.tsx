@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Copy,
   ExternalLink,
   FileAudio,
@@ -83,7 +84,9 @@ export function TeamsMeetingsView() {
       } else if (statusFilter && m.transcript_status !== statusFilter) {
         return false;
       }
-      if (bucketFilter && m.storage_bucket !== bucketFilter) return false;
+      if (bucketFilter === 'internal') {
+        if (m.storage_bucket === 'ExternalTenant' || m.storage_bucket === 'ShortChunk') return false;
+      } else if (bucketFilter && m.storage_bucket !== bucketFilter) return false;
       if (q) {
         const hay = `${m.title} ${m.file_title} ${m.organizer} ${m.storage_owner} ${m.tenant_label}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -227,14 +230,15 @@ export function TeamsMeetingsView() {
         />
         <Choice
           label="存储归属"
-          width="w-44"
+          width="w-48"
           value={bucketFilter}
           options={[
             ['', '全部存储归属'],
+            ['internal', '本公司租户（可直接打开）'],
             ['MyOneDrive' satisfies TeamsStorageBucket, '我的 OneDrive'],
             ['OtherUserOneDrive' satisfies TeamsStorageBucket, '同事 OneDrive'],
             ['SharePointTeamSite' satisfies TeamsStorageBucket, 'SharePoint 团队站点'],
-            ['ExternalTenant' satisfies TeamsStorageBucket, '外部租户'],
+            ['ExternalTenant' satisfies TeamsStorageBucket, '外部租户（需跨组织权限）'],
           ]}
           onChange={setBucketFilter}
         />
@@ -330,7 +334,17 @@ export function TeamsMeetingsView() {
                       <div className="truncate" title={m.storage_owner || m.organizer}>
                         {m.organizer || m.storage_owner || '—'}
                       </div>
-                      <p className="sub mt-0.5 truncate">{bucketLabel(m)}</p>
+                      {m.storage_bucket === 'ExternalTenant' ? (
+                        <p
+                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400"
+                          title={`该录屏存储在外部租户（${m.tenant_label || '外部组织'}），公司账号直开 SharePoint 可能报 AADSTS50020，需外部组织开通访客权限或请组织者分享`}
+                        >
+                          <AlertTriangle className="size-3 shrink-0" />
+                          <span className="truncate">{bucketLabel(m)} · 跨租户受限</span>
+                        </p>
+                      ) : (
+                        <p className="sub mt-0.5 truncate">{bucketLabel(m)}</p>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1.5">

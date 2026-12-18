@@ -426,6 +426,14 @@ export function TeamsTranscriptDialog() {
                 <div className="space-y-4 rounded-xl border bg-muted/20 p-5">
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold">第一步 · 获取逐字稿或音频</h3>
+                    {active?.storage_bucket === 'ExternalTenant' && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300">
+                        <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                        <span className="leading-relaxed">
+                          该录屏由外部租户（<b>{active.tenant_label || '外部组织'}</b>）托管。若公司账号未被添加为对方租户访客，直开 SharePoint 会报 <code>AADSTS50020</code>，需联系组织者（{active.organizer || active.storage_owner}）开启外部分享或转发逐字稿。
+                        </span>
+                      </div>
+                    )}
                     <p className="text-xs leading-relaxed text-muted-foreground">
                       {active?.transcript_status === 'available'
                         ? '该会议已确认存在 SharePoint 永久 Transcript，可通过浏览器回放页配合脚本一键导出 .vtt，或尝试 Bearer API 直拉。'
