@@ -92,11 +92,14 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     await app.register(fastifyStatic, {
       root: resolvedStaticDir,
       prefix: '/',
-      wildcard: false,
+      wildcard: true,
     });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith('/api/')) {
         return reply.code(404).send({ message: 'API 接口不存在' });
+      }
+      if (req.url.startsWith('/assets/')) {
+        return reply.code(404).send({ message: '静态资源不存在' });
       }
       return reply.sendFile('index.html');
     });
