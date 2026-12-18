@@ -357,7 +357,7 @@ export function SettingsView() {
           <div className="heading">
             <h3 className="line">
               <Cloud className="size-4 text-sky-500" />
-              SharePoint 云端历史版本（直出左右 Diff · 零本地下载）
+              SharePoint 云端历史版本
             </h3>
             <Badge variant={sharepoint.enabled && sharepoint.credential ? 'success' : 'secondary'}>
               {sharepoint.enabled && sharepoint.credential ? '已启用' : '未配置'}

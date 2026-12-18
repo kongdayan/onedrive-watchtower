@@ -9,7 +9,6 @@ import {
   Settings2,
   PanelLeft,
   Search,
-  ShieldCheck,
   RadioTower,
   Database,
 } from 'lucide-react';
@@ -171,10 +170,6 @@ export function App() {
             <Search />
             搜索云盘文件<kbd className="ml-auto">⌘ K</kbd>
           </Button>
-          <Badge variant="outline" className="text-muted-foreground">
-            <ShieldCheck size={13} />
-            只读 · 浏览零下载
-          </Badge>
           <Badge
             title={'SSE ' + (sseConnected ? '已连接' : '断开')}
             variant={!sseConnected ? 'destructive' : online ? 'success' : 'warning'}
