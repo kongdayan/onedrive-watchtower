@@ -1,35 +1,58 @@
-import { useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { WatchItem } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { openWatch, toast, type Target } from '@/store/appSlice';
 import { saveWatch, fetchWatchlist } from '@/store/watchlistSlice';
 import { fetchTagPulse } from '@/store/pulseSlice';
-import { splitList } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Input, Textarea } from './ui/input';
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import { Toggle } from './Common';
+import {
+  collectTagSuggestions,
+  mergeTags,
+  parseTagTokens,
+  type TagSuggestion,
+} from '@/lib/tags';
+import { TagInput } from './TagInput';
 
-function WatchForm({ target, existing }: { target: Target; existing?: WatchItem }) {
+function WatchForm({
+  target,
+  existing,
+  suggestions,
+}: {
+  target: Target;
+  existing?: WatchItem;
+  suggestions: TagSuggestion[];
+}) {
   const d = useAppDispatch();
   const defaults = useAppSelector((s) => s.settings.settings?.defaultSilentDays);
-  const [tags, setTags] = useState(existing?.tags.join(', ') ?? '');
+  const tagInputId = useId();
+  const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
+  const [tagDraft, setTagDraft] = useState('');
   const [desc, setDesc] = useState(existing?.description ?? '');
   const [recursive, setRecursive] = useState(existing?.include_subfolders ?? true);
   const [days, setDays] = useState(String(existing?.silent_days ?? defaults ?? 7));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const folder = existing?.is_folder ?? target.is_folder;
+  const knownNames = useMemo(() => suggestions.map((s) => s.tag), [suggestions]);
+
   return (
     <form
       className="grid gap-4"
       onSubmit={async (e) => {
         e.preventDefault();
+        const finalTags = mergeTags(tags, parseTagTokens(tagDraft), knownNames);
+        if (tagDraft.trim()) {
+          setTags(finalTags);
+          setTagDraft('');
+        }
         setBusy(true);
         const result = await d(
           saveWatch({
             item_id: target.item_id,
-            tags: splitList(tags),
+            tags: finalTags,
             description: desc,
             include_subfolders: folder && recursive,
             silent_days: Number(days),
@@ -43,24 +66,28 @@ function WatchForm({ target, existing }: { target: Target; existing?: WatchItem 
         } else setError(result.error.message ?? '保存失败');
       }}
     >
-      <label>
-        业务 Tag
-        <Input
-          className="mt-1"
+      <div className="space-y-1.5">
+        <label htmlFor={tagInputId} className="block text-sm font-medium">
+          业务 Tag
+        </label>
+        <TagInput
+          id={tagInputId}
           value={tags}
-          onChange={(e) => setTags(e.target.value)}
-          placeholder="用逗号分隔多个 Tag"
+          onChange={setTags}
+          draft={tagDraft}
+          onDraftChange={setTagDraft}
+          suggestions={suggestions}
         />
-      </label>
-      <label>
-        备注
-        <Textarea className="mt-1" value={desc} onChange={(e) => setDesc(e.target.value)} />
+      </div>
+      <label className="block space-y-1.5 text-sm font-medium">
+        <span>备注</span>
+        <Textarea className="font-normal" value={desc} onChange={(e) => setDesc(e.target.value)} />
       </label>
       {folder && <Toggle label="包含子文件夹" checked={recursive} onChange={setRecursive} />}
-      <label>
-        连续多少天无更新时告警
+      <label className="block space-y-1.5 text-sm font-medium">
+        <span>连续多少天无更新时告警</span>
         <Input
-          className="mt-1"
+          className="font-normal"
           type="number"
           min={1}
           required
@@ -69,7 +96,7 @@ function WatchForm({ target, existing }: { target: Target; existing?: WatchItem 
         />
       </label>
       {error && (
-        <p role="alert" className="text-red-500">
+        <p role="alert" className="text-sm text-red-500">
           {error}
         </p>
       )}
@@ -77,15 +104,19 @@ function WatchForm({ target, existing }: { target: Target; existing?: WatchItem 
         <Button type="button" variant="outline" onClick={() => d(openWatch(null))}>
           取消
         </Button>
-        <Button disabled={busy}>{busy ? '保存中…' : '保存关注'}</Button>
+        <Button type="submit" disabled={busy}>
+          {busy ? '保存中…' : '保存关注'}
+        </Button>
       </DialogFooter>
     </form>
   );
 }
+
 export function WatchDialog() {
   const d = useAppDispatch();
   const target = useAppSelector((s) => s.app.watchDialogTarget);
   const { items, ready } = useAppSelector((s) => s.watchlist);
+  const suggestions = useMemo(() => collectTagSuggestions(items), [items]);
   if (!target) return null;
   const existing = items.find((w) => w.item_id === target.item_id);
   return (
@@ -94,7 +125,12 @@ export function WatchDialog() {
         <DialogTitle>{existing ? '编辑关注' : '添加关注'}</DialogTitle>
         <DialogDescription>{target.name}</DialogDescription>
         {ready ? (
-          <WatchForm key={target.item_id} target={target} existing={existing} />
+          <WatchForm
+            key={target.item_id}
+            target={target}
+            existing={existing}
+            suggestions={suggestions}
+          />
         ) : (
           <Button onClick={() => d(fetchWatchlist())}>重新加载关注设置</Button>
         )}
