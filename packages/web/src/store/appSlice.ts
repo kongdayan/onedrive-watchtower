@@ -39,6 +39,7 @@ interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   activeDiffItemId: number | null;
   activeDiffTab: DiffModalTab;
   watchDialogTarget: Target | null;
+  searchOpen: boolean;
   ready: boolean;
 }
 const initialState: AppState = {
@@ -54,6 +55,7 @@ const initialState: AppState = {
   activeDiffItemId: null,
   activeDiffTab: 'diff',
   watchDialogTarget: null,
+  searchOpen: false,
   ready: false,
 };
 export const fetchRoots = createAsyncThunk('app/roots', api.roots);
@@ -105,6 +107,9 @@ const appSlice = createSlice({
     },
     openWatch(s, a: PayloadAction<Target | null>) {
       s.watchDialogTarget = a.payload;
+    },
+    setSearchOpen(s, a: PayloadAction<boolean>) {
+      s.searchOpen = a.payload;
     },
     toast: {
       prepare: (message: string) => ({ payload: { id: nanoid(), message } }),
@@ -168,6 +173,7 @@ export const {
   openDiff,
   openPreview,
   openWatch,
+  setSearchOpen,
   toast,
   notify,
   dismiss,

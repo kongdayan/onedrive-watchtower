@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 import { connect } from './store/live';
-import { setActiveView, type View } from './store/appSlice';
+import { setActiveView, setSearchOpen, type View } from './store/appSlice';
 import { cn, formatBytes, formatCount } from './lib/utils';
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
@@ -23,6 +23,7 @@ import { Card } from './components/ui/card';
 import { Separator } from './components/ui/separator';
 import { Notifications, NotificationOverlay } from './components/NotificationOverlay';
 import { DocDiffSheet } from './components/DocDiffSheet';
+import { GlobalSearchDialog } from './components/GlobalSearchDialog';
 import { TeamsTranscriptDialog } from './components/TeamsTranscriptDialog';
 import { WatchDialog } from './components/WatchDialog';
 import { TagPulseView } from './views/TagPulseView';
@@ -55,9 +56,8 @@ export function App() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
-  const { activeView, scopes, watcher, sseConnected, perf, unreadWatched } = useAppSelector(
-    (s) => s.app,
-  );
+  const { activeView, scopes, watcher, sseConnected, perf, unreadWatched, searchOpen } =
+    useAppSelector((s) => s.app);
   const count = useAppSelector((s) => s.watchlist.items.length);
   const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
   const [title, , Page] = pages[activeView];
@@ -66,28 +66,30 @@ export function App() {
   const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
   const online = sseConnected && watcher?.online;
   useEffect(connect, []);
-  function search() {
-    d(setActiveView('finder'));
-    requestAnimationFrame(() => {
-      document.querySelector<HTMLInputElement>('#global-search')?.select();
-    });
+  function openSearch() {
+    d(setSearchOpen(true));
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        d(setSearchOpen(!searchOpen));
+        return;
+      }
       if (
         document.querySelector('[role="dialog"]') ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
       )
         return;
-      if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+      if (e.key === '/') {
         e.preventDefault();
-        search();
+        d(setSearchOpen(true));
       }
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  });
+  }, [d, searchOpen]);
   return (
     <div className="fixed inset-0 flex overflow-hidden bg-background text-[13px] tabular-nums">
       <aside
@@ -206,11 +208,11 @@ export function App() {
           <Button
             size="sm"
             variant="outline"
-            onClick={search}
-            className="mx-auto w-36 justify-start bg-background text-muted-foreground sm:w-52 lg:w-72 xl:w-80"
+            onClick={openSearch}
+            className="mx-auto w-44 justify-start bg-background text-muted-foreground sm:w-64 lg:w-80 xl:w-96"
           >
             <Search />
-            <span className="truncate">搜索云盘文件</span>
+            <span className="truncate">搜索云盘文件、Teams 会议…</span>
             <kbd className="ml-auto hidden sm:inline">⌘ K</kbd>
           </Button>
           <Badge
@@ -230,6 +232,7 @@ export function App() {
         </div>
       </main>
       <NotificationOverlay />
+      <GlobalSearchDialog />
       <WatchDialog />
       <DocDiffSheet />
       <TeamsTranscriptDialog />

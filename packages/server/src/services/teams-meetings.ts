@@ -5,6 +5,7 @@ import type {
   TeamsMeetingRecord,
   TeamsMeetingsResponse,
   TeamsMeetingSummary,
+  TeamsSearchResponse,
   TeamsStorageBucket,
   TeamsTranscriptCue,
   TeamsTranscriptRecord,
@@ -1149,6 +1150,80 @@ export function listStoredTeamsMeetings(
       local_interpreted: localInterpreted,
       by_bucket: byBucket,
     },
+  };
+}
+
+export function searchStoredTeamsMeetings(
+  stateDb: DatabaseSync,
+  rawQuery: string,
+  limit = 30,
+): TeamsSearchResponse {
+  const started = performance.now();
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return { items: [], elapsed_ms: 0 };
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const rows = stateDb
+    .prepare(
+      `SELECT m.record_json, t.updated_at AS tr_updated_at, t.summary_json AS tr_summary_json, t.raw_content AS tr_raw
+       FROM teams_meetings m
+       LEFT JOIN teams_transcripts t ON t.meeting_id = m.id
+       ORDER BY m.timestamp_ms DESC, m.id DESC`,
+    )
+    .all() as Array<{
+    record_json: string;
+    tr_updated_at: number | null;
+    tr_summary_json: string | null;
+    tr_raw: string | null;
+  }>;
+
+  const scored: Array<{ score: number; rec: TeamsMeetingRecord }> = [];
+  for (const r of rows) {
+    try {
+      const rec = JSON.parse(r.record_json) as TeamsMeetingRecord;
+      const hasLocal = typeof r.tr_updated_at === 'number' && r.tr_updated_at > 0;
+      let preview = '';
+      if (hasLocal && r.tr_summary_json) {
+        try {
+          const sum = JSON.parse(r.tr_summary_json) as TeamsMeetingSummary;
+          preview = sum.overview || '';
+        } catch {
+          /* Ignore malformed summary cache. */
+        }
+      }
+      rec.has_local_transcript = hasLocal;
+      rec.transcript_updated_at = hasLocal ? r.tr_updated_at : null;
+      rec.transcript_summary_preview = preview || undefined;
+
+      const titleHay = `${rec.title} ${rec.file_title} ${rec.conv_topic}`.toLowerCase();
+      const metaHay = `${rec.organizer} ${rec.storage_owner} ${rec.initiator} ${rec.tenant_label}`.toLowerCase();
+      const bodyHay = `${preview} ${r.tr_raw ?? ''}`.toLowerCase();
+      const combined = `${titleHay} ${metaHay} ${bodyHay}`;
+      if (!tokens.every((t) => combined.includes(t))) continue;
+
+      let score = 0;
+      if (titleHay.includes(q)) score += 30;
+      for (const t of tokens) {
+        if (titleHay.includes(t)) score += 10;
+        else if (metaHay.includes(t)) score += 6;
+        else score += 3;
+      }
+      if (rec.transcript_status === 'available') score += 2;
+      if (hasLocal) score += 2;
+      scored.push({ score, rec });
+    } catch {
+      /* Ignore corrupt row. */
+    }
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.rec.timestamp_ms - a.rec.timestamp_ms ||
+      a.rec.title.localeCompare(b.rec.title),
+  );
+  return {
+    items: scored.slice(0, limit).map((s) => s.rec),
+    elapsed_ms: Math.round((performance.now() - started) * 10) / 10,
   };
 }
 

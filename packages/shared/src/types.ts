@@ -34,6 +34,45 @@ export interface DiscoveredDriveSource {
   notes: string;
 }
 
+export interface InspectSourceResponse {
+  rootFolders: string[];
+  itemCountEstimate?: number;
+  sourceUsed: 'dbfs' | 'sync' | 'filesystem' | 'none';
+  note?: string;
+}
+
+export interface BrowsePathEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_hidden: boolean;
+}
+
+export interface BrowsePathShortcut {
+  label: string;
+  path: string;
+  hint?: string;
+}
+
+export interface BrowsePathResponse {
+  current: string;
+  parent: string | null;
+  entries: BrowsePathEntry[];
+  shortcuts: BrowsePathShortcut[];
+  can_native_pick: boolean;
+}
+
+export interface NativePickResponse {
+  path: string | null;
+  cancelled: boolean;
+  error?: string;
+}
+
+export interface TeamsSearchResponse {
+  items: TeamsMeetingRecord[];
+  elapsed_ms: number;
+}
+
 export interface LlmConfig {
   enabled: boolean;
   baseUrl: string;

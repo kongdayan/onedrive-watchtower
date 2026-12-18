@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  Check,
   CheckCircle2,
   Cloud,
   ExternalLink,
   Eye,
   EyeOff,
+  Folder,
+  FolderOpen,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -16,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   Video,
+  X,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -36,11 +40,12 @@ import { scanTeamsMeetings } from '@/store/teamsSlice';
 import { fetchRoots, toast } from '@/store/appSlice';
 import { resetFinder } from '@/store/finderSlice';
 import { Choice, Toggle, Empty, TestPush } from '@/components/Common';
+import { PathPickerDialog } from '@/components/PathPickerDialog';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Textarea } from '@/components/ui/input';
-import { formatCount, splitList } from '@/lib/utils';
+import { cn, formatCount } from '@/lib/utils';
 
 const adapters: [DriveSourceConfig['adapter'], string][] = [
   ['macos-onedrive-dbfs', 'macOS OneDrive DBFS'],
@@ -132,16 +137,285 @@ function TestResultBanner({ result }: { result: { ok: boolean; message: string }
   );
 }
 
+function PathField({
+  label,
+  value,
+  onChange,
+  onBrowse,
+  placeholder,
+  required = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (s: string) => void;
+  onBrowse: () => void;
+  placeholder?: string;
+  required?: boolean;
+}) {
+  return (
+    <label className="block min-w-0 space-y-1.5 text-xs">
+      <span>{label}</span>
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <Input
+          className="min-w-0 flex-1"
+          type="text"
+          placeholder={placeholder}
+          autoComplete="off"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          required={required}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-9 shrink-0 px-2.5 text-xs"
+          onClick={onBrowse}
+          title="使用本地目录浏览器选择路径"
+        >
+          <FolderOpen className="size-3.5" />
+          浏览
+        </Button>
+      </div>
+    </label>
+  );
+}
+
+interface PickerTarget {
+  mode: 'dir' | 'file';
+  title: string;
+  description?: string;
+  initialPath?: string;
+  exts?: string[];
+  onSelect: (path: string) => void;
+}
+
+function RootFolderPicker({
+  source,
+  selected,
+  onChange,
+}: {
+  source: DriveSourceConfig;
+  selected: string[];
+  onChange: (folders: string[]) => void;
+}) {
+  const [available, setAvailable] = useState<string[]>([]);
+  const [estimate, setEstimate] = useState<number | undefined>();
+  const [note, setNote] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [customInput, setCustomInput] = useState('');
+  const [showCustom, setShowCustom] = useState(false);
+
+  const inspectKey = `${source.adapter}|${source.dbfsPath ?? ''}|${source.syncDbPath ?? ''}|${source.mountRootPath ?? ''}`;
+  const hasAnyPath = Boolean(
+    source.dbfsPath?.trim() || source.syncDbPath?.trim() || source.mountRootPath?.trim(),
+  );
+
+  const inspectNow = useCallback(async () => {
+    if (!hasAnyPath) {
+      setAvailable([]);
+      setEstimate(undefined);
+      setNote('');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.inspectSource({
+        adapter: source.adapter,
+        dbfsPath: source.dbfsPath,
+        syncDbPath: source.syncDbPath,
+        mountRootPath: source.mountRootPath,
+      });
+      setAvailable(res.rootFolders ?? []);
+      setEstimate(res.itemCountEstimate);
+      setNote(res.note ?? '');
+    } catch {
+      setAvailable([]);
+      setEstimate(undefined);
+    } finally {
+      setLoading(false);
+    }
+  }, [hasAnyPath, source.adapter, source.dbfsPath, source.syncDbPath, source.mountRootPath]);
+
+  useEffect(() => {
+    let active = true;
+    if (!hasAnyPath) {
+      setAvailable([]);
+      setEstimate(undefined);
+      setNote('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (active) void inspectNow();
+    }, 120);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [inspectKey, hasAnyPath, inspectNow]);
+
+  const selectedSet = new Set(selected);
+  const availableSet = new Set(available);
+  const customOnly = selected.filter((name) => !availableSet.has(name));
+
+  function toggleFolder(name: string) {
+    if (selectedSet.has(name)) {
+      onChange(selected.filter((n) => n !== name));
+    } else {
+      onChange([...selected, name]);
+    }
+  }
+
+  function addCustomFolder() {
+    const clean = customInput.trim();
+    if (!clean) return;
+    if (!selectedSet.has(clean)) onChange([...selected, clean]);
+    setCustomInput('');
+    setShowCustom(false);
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border bg-muted/20 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-medium text-foreground">索引顶层文件夹</span>
+          <span className="text-muted-foreground">
+            {selected.length === 0
+              ? '当前：全部顶层目录（不限）'
+              : `已选 ${selected.length} 个目录`}
+          </span>
+          {estimate !== undefined && estimate > 0 && (
+            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+              库内约 {formatCount(estimate)} 项
+            </Badge>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            disabled={loading || !hasAnyPath}
+            onClick={() => void inspectNow()}
+          >
+            <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
+            读取目录
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            onClick={() => setShowCustom((v) => !v)}
+          >
+            <Plus className="size-3" />
+            手动添加
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => onChange([])}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+            selected.length === 0
+              ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+              : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          {selected.length === 0 && <Check className="size-3" />}
+          全部顶层目录
+        </button>
+
+        {available.map((folder) => {
+          const checked = selectedSet.has(folder);
+          return (
+            <button
+              key={folder}
+              type="button"
+              onClick={() => toggleFolder(folder)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors',
+                checked
+                  ? 'border-blue-500/50 bg-blue-500/12 font-medium text-blue-700 dark:text-blue-300'
+                  : 'border-border bg-background text-foreground hover:bg-accent',
+              )}
+            >
+              {checked ? (
+                <Check className="size-3 text-blue-500" />
+              ) : (
+                <Folder className="size-3 text-muted-foreground" />
+              )}
+              <span>{folder}</span>
+            </button>
+          );
+        })}
+
+        {customOnly.map((folder) => (
+          <span
+            key={folder}
+            className="inline-flex items-center gap-1 rounded-full border border-blue-500/50 bg-blue-500/12 py-1 pl-3 pr-2 text-xs font-medium text-blue-700 dark:text-blue-300"
+          >
+            <Folder className="size-3 text-blue-500" />
+            <span>{folder}</span>
+            <button
+              type="button"
+              aria-label={`移除 ${folder}`}
+              className="ml-0.5 rounded-full p-0.5 hover:bg-blue-500/20"
+              onClick={() => toggleFolder(folder)}
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ))}
+      </div>
+
+      {!loading && available.length === 0 && (
+        <p className="text-[11px] text-muted-foreground">
+          {note ||
+            (hasAnyPath
+              ? '暂未读取到顶层子目录；留空即默认索引全部目录，或点击「手动添加」指定名称。'
+              : '请先点击上方「浏览」指定 OneDrive 数据库或本地目录，即可直接勾选要监控的顶层文件夹。')}
+        </p>
+      )}
+
+      {showCustom && (
+        <div className="flex items-center gap-2 pt-1">
+          <Input
+            className="h-8 max-w-xs text-xs"
+            placeholder="输入顶层文件夹名称后回车或点击添加"
+            value={customInput}
+            onChange={(e) => setCustomInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addCustomFolder();
+              }
+            }}
+          />
+          <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={addCustomFolder}>
+            添加
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Source({
   source,
   patch,
   remove,
+  openPicker,
 }: {
   source: DriveSourceConfig;
   patch: (v: Partial<DriveSourceConfig>) => void;
   remove: () => void;
+  openPicker: (target: PickerTarget) => void;
 }) {
-  const [roots, set] = useState(source.includeRootFolders?.join(', ') ?? '');
   const showDbfs = source.adapter === 'macos-onedrive-dbfs';
   const showSyncDb = source.adapter === 'macos-onedrive-dbfs' || source.adapter === 'sync-engine-only';
 
@@ -179,7 +453,7 @@ function Source({
           value={source.label}
           onChange={(label) => patch({ label })}
         />
-        <Field
+        <PathField
           label={
             source.adapter === 'generic-filesystem'
               ? '本地根目录（mountRootPath）'
@@ -188,17 +462,35 @@ function Source({
           value={source.mountRootPath ?? ''}
           required={source.enabled && source.adapter === 'generic-filesystem'}
           onChange={(mountRootPath) => patch({ mountRootPath })}
+          onBrowse={() =>
+            openPicker({
+              mode: 'dir',
+              title: '选择 OneDrive 挂载目录或本地文件夹',
+              initialPath: source.mountRootPath,
+              onSelect: (mountRootPath) => patch({ mountRootPath }),
+            })
+          }
         />
         {showDbfs && (
-          <Field
+          <PathField
             label="OneDrive DBFS 数据库（dbfsPath）"
             value={source.dbfsPath ?? ''}
             required={source.enabled}
             onChange={(dbfsPath) => patch({ dbfsPath })}
+            onBrowse={() =>
+              openPicker({
+                mode: 'file',
+                title: '选择 OneDrive dbfs.db 文件',
+                description: '通常位于 ~/Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite/.Dbfs.*.noindex/dbfs.db',
+                initialPath: source.dbfsPath,
+                exts: ['.db', '.sqlite'],
+                onSelect: (dbfsPath) => patch({ dbfsPath }),
+              })
+            }
           />
         )}
         {showSyncDb && (
-          <Field
+          <PathField
             label={
               source.adapter === 'sync-engine-only'
                 ? 'SyncEngine 数据库（syncDbPath）'
@@ -207,16 +499,23 @@ function Source({
             value={source.syncDbPath ?? ''}
             required={source.enabled && source.adapter === 'sync-engine-only'}
             onChange={(syncDbPath) => patch({ syncDbPath })}
+            onBrowse={() =>
+              openPicker({
+                mode: 'file',
+                title: '选择 SyncEngineDatabase.db 文件',
+                description: 'macOS 位于 ~/Library/Application Support/OneDrive/settings/；Windows 位于 %LOCALAPPDATA%/Microsoft/OneDrive/settings/',
+                initialPath: source.syncDbPath,
+                exts: ['.db', '.sqlite'],
+                onSelect: (syncDbPath) => patch({ syncDbPath }),
+              })
+            }
           />
         )}
       </div>
-      <Field
-        label="索引顶层文件夹（逗号分隔，留空表示全部）"
-        value={roots}
-        onChange={(v) => {
-          set(v);
-          patch({ includeRootFolders: splitList(v) });
-        }}
+      <RootFolderPicker
+        source={source}
+        selected={source.includeRootFolders ?? []}
+        onChange={(includeRootFolders) => patch({ includeRootFolders })}
       />
     </Card>
   );
@@ -237,6 +536,7 @@ export function SettingsView() {
   const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [whTesting, setWhTesting] = useState(false);
   const [whTestResult, setWhTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
 
   const config = draft ?? settings;
   if (!config)
@@ -333,6 +633,7 @@ export function SettingsView() {
   }
 
   return (
+    <>
     <form
       className="page relative max-w-5xl pb-10 pt-0 xl:pt-0"
       onSubmit={async (e) => {
@@ -422,6 +723,7 @@ export function SettingsView() {
               patch({ driveSources: driveSources.map((c) => (c.id === s.id ? { ...s, ...v } : c)) })
             }
             remove={() => patch({ driveSources: driveSources.filter((c) => c.id !== s.id) })}
+            openPicker={setPickerTarget}
           />
         ))}
         <div className="line">
@@ -614,7 +916,7 @@ export function SettingsView() {
             checked={teams.enabled}
             onChange={(enabled) => patch({ teams: { ...teams, enabled } })}
           />
-          <Field
+          <PathField
             label="Teams IndexedDB 路径（留空自动探测 macOS / Windows 新版 Teams 缓存）"
             placeholder={
               teamsData?.detected_path ||
@@ -622,6 +924,14 @@ export function SettingsView() {
             }
             value={teams.indexedDbPath}
             onChange={(indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } })}
+            onBrowse={() =>
+              setPickerTarget({
+                mode: 'dir',
+                title: '选择 Teams IndexedDB 目录（*.indexeddb.leveldb）',
+                initialPath: teams.indexedDbPath || teamsData?.detected_path || undefined,
+                onSelect: (indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } }),
+              })
+            }
           />
           {teamsData?.detected_path && !teams.indexedDbPath && (
             <p className="sub break-all">已自动探测：{teamsData.detected_path}</p>
@@ -816,5 +1126,20 @@ export function SettingsView() {
         </Card>
       </fieldset>
     </form>
+    {pickerTarget && (
+      <PathPickerDialog
+        open
+        onOpenChange={(open) => {
+          if (!open) setPickerTarget(null);
+        }}
+        mode={pickerTarget.mode}
+        title={pickerTarget.title}
+        description={pickerTarget.description}
+        initialPath={pickerTarget.initialPath}
+        exts={pickerTarget.exts}
+        onSelect={pickerTarget.onSelect}
+      />
+    )}
+    </>
   );
 }

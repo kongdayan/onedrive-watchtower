@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  BrowsePathResponse,
   ChildrenResponse,
   CloudVersionsResponse,
   DigestRequest,
@@ -7,8 +8,11 @@ import type {
   DiscoveredDriveSource,
   DocDiffResult,
   DocPreviewResult,
+  DriveSourceConfig,
+  InspectSourceResponse,
   ItemDetailResponse,
   LlmConfig,
+  NativePickResponse,
   PerfMetrics,
   RootsResponse,
   ScopeSummary,
@@ -18,6 +22,7 @@ import type {
   TeamMatrixResponse,
   TeamsMeetingRecord,
   TeamsMeetingsResponse,
+  TeamsSearchResponse,
   TeamsTranscriptRecord,
   TreeItem,
   UpdateEvent,
@@ -66,7 +71,7 @@ export const api = {
       query('children', { parent_id, sort, order, filter, offset, limit: 300 }),
     ),
   item: (id: number) => request<ItemDetailResponse>('item?id=' + id),
-  search: (q: string) => request<SearchResponse>(query('search', { q, limit: 120 })),
+  search: (q: string, limit = 120) => request<SearchResponse>(query('search', { q, limit })),
   recent: () => request<{ items: TreeItem[] }>('recent?hours=72&limit=120'),
   large: () => request<{ items: TreeItem[] }>('large?min_mb=50&limit=120'),
   watches: () => request<{ items: WatchItem[]; total: number }>('watchlist'),
@@ -168,12 +173,27 @@ export const api = {
       body,
     ),
   discover: () => request<{ sources: DiscoveredDriveSource[] }>('settings/discover'),
+  inspectSource: (source: Partial<DriveSourceConfig>) =>
+    request<InspectSourceResponse>('settings/inspect-source', 'POST', source),
+  browsePath: (params: { path?: string; mode?: 'dir' | 'file'; exts?: string[] }) => {
+    const q: Record<string, string> = {};
+    if (params.path) q.path = params.path;
+    if (params.mode) q.mode = params.mode;
+    if (params.exts?.length) q.exts = params.exts.join(',');
+    return request<BrowsePathResponse>(
+      Object.keys(q).length ? query('settings/browse', q) : 'settings/browse',
+    );
+  },
+  pickNativePath: (body: { mode: 'dir' | 'file'; defaultPath?: string; prompt?: string }) =>
+    request<NativePickResponse>('settings/pick-native', 'POST', body),
   rebuild: () =>
     request<{ ok: boolean; duration_ms: number; total_nodes: number; scopes: ScopeSummary[] }>(
       'snapshot/rebuild',
       'POST',
     ),
   teamsMeetings: () => request<TeamsMeetingsResponse>('teams/meetings'),
+  searchTeams: (q: string, limit = 30) =>
+    request<TeamsSearchResponse>(query('teams/search', { q, limit })),
   scanTeams: (indexedDbPath?: string) =>
     request<TeamsMeetingsResponse>(
       'teams/scan',

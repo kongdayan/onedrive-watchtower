@@ -1,9 +1,30 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import type { DiscoveredDriveSource } from '@watchtower/shared';
+import { dirname, extname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import type {
+  BrowsePathEntry,
+  BrowsePathResponse,
+  BrowsePathShortcut,
+  DiscoveredDriveSource,
+  DriveSourceConfig,
+  InspectSourceResponse,
+  NativePickResponse,
+} from '@watchtower/shared';
 import { count, rows, withMetaDb } from '../db/database.js';
+import { discoverLocalTeamsIndexedDbPath } from '../services/teams-idb.js';
 import { stripDbfsName } from './macos-onedrive-dbfs.js';
+
+const execFileAsync = promisify(execFile);
+
+function expandHome(raw: string, home = homedir()): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed === '~') return home;
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) return join(home, trimmed.slice(2));
+  return trimmed;
+}
 
 function dirs(dir: string) {
   try {
@@ -26,10 +47,244 @@ function inspect(file: string, dbfs: boolean) {
     return {
       detectedRootFolders: rows<{ name: string }>(db, roots)
         .map((r) => stripDbfsName(r.name))
-        .sort(),
+        .filter((name) => Boolean(name) && !name.startsWith('.'))
+        .sort((a, b) => a.localeCompare(b)),
       itemCountEstimate: count(db, total),
     };
   });
+}
+
+/**
+ * Inspects a DriveSourceConfig to list its top-level folders without opening or hydrating any cloud file.
+ */
+export function inspectDriveSourceRoots(
+  source: Partial<DriveSourceConfig>,
+  home = homedir(),
+): InspectSourceResponse {
+  const dbfsPath = source.dbfsPath ? expandHome(source.dbfsPath, home) : '';
+  const syncDbPath = source.syncDbPath ? expandHome(source.syncDbPath, home) : '';
+  const mountRootPath = source.mountRootPath ? expandHome(source.mountRootPath, home) : '';
+  const adapter = source.adapter ?? 'macos-onedrive-dbfs';
+
+  if (adapter === 'macos-onedrive-dbfs' && dbfsPath && existsSync(dbfsPath)) {
+    try {
+      const info = inspect(dbfsPath, true);
+      return {
+        rootFolders: info.detectedRootFolders,
+        itemCountEstimate: info.itemCountEstimate,
+        sourceUsed: 'dbfs',
+      };
+    } catch {
+      /* Fall through to syncDbPath or mountRootPath if dbfs is locked/unreadable. */
+    }
+  }
+
+  if (adapter !== 'generic-filesystem' && syncDbPath && existsSync(syncDbPath)) {
+    try {
+      const info = inspect(syncDbPath, false);
+      return {
+        rootFolders: info.detectedRootFolders,
+        itemCountEstimate: info.itemCountEstimate,
+        sourceUsed: 'sync',
+      };
+    } catch {
+      /* Fall through to mountRootPath if SyncEngine DB is unreadable. */
+    }
+  }
+
+  if (mountRootPath && existsSync(mountRootPath)) {
+    try {
+      const st = statSync(mountRootPath);
+      if (st.isDirectory()) {
+        const rootFolders = readdirSync(mountRootPath, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+          .map((d) => d.name)
+          .sort((a, b) => a.localeCompare(b));
+        return { rootFolders, sourceUsed: 'filesystem' };
+      }
+    } catch {
+      return { rootFolders: [], sourceUsed: 'none', note: '目录无读取权限或不存在' };
+    }
+  }
+
+  return {
+    rootFolders: [],
+    sourceUsed: 'none',
+    note: '未找到可用的本地云盘数据库或挂载目录',
+  };
+}
+
+function buildBrowseShortcuts(home = homedir()): BrowsePathShortcut[] {
+  const candidates: BrowsePathShortcut[] = [{ label: '主目录 (~)', path: home }];
+  if (process.platform === 'darwin') {
+    candidates.push(
+      {
+        label: 'OneDrive 云盘',
+        path: join(home, 'Library/CloudStorage'),
+        hint: 'CloudStorage',
+      },
+      {
+        label: 'OneDrive DBFS 库',
+        path: join(home, 'Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite'),
+        hint: 'dbfs.db',
+      },
+      {
+        label: 'OneDrive SyncEngine',
+        path: join(home, 'Library/Application Support/OneDrive/settings'),
+        hint: 'SyncEngineDatabase.db',
+      },
+    );
+  } else if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || join(home, 'AppData/Local');
+    candidates.push(
+      {
+        label: 'OneDrive SyncEngine',
+        path: join(localAppData, 'Microsoft/OneDrive/settings'),
+        hint: 'SyncEngineDatabase.db',
+      },
+    );
+  }
+  const teamsPath = discoverLocalTeamsIndexedDbPath(home);
+  if (teamsPath) {
+    candidates.push({
+      label: 'Teams 缓存目录',
+      path: dirname(teamsPath),
+      hint: 'IndexedDB',
+    });
+  }
+  const seen = new Set<string>();
+  return candidates.filter((c) => {
+    const resolved = resolve(c.path);
+    if (seen.has(resolved) || !existsSync(resolved)) return false;
+    seen.add(resolved);
+    return true;
+  });
+}
+
+/**
+ * Pure metadata directory listing (`readdirSync` only — never opens or hydrates OneDrive cloud files).
+ */
+export function browseLocalPath(
+  rawPath?: string,
+  options?: {
+    mode?: 'dir' | 'file';
+    exts?: string[];
+    home?: string;
+  },
+): BrowsePathResponse {
+  const home = options?.home ?? homedir();
+  const mode = options?.mode ?? 'dir';
+  const allowedExts = new Set(
+    (options?.exts ?? []).map((e) => (e.startsWith('.') ? e.toLowerCase() : `.${e.toLowerCase()}`)),
+  );
+
+  let target = rawPath ? resolve(expandHome(rawPath, home)) : resolve(home);
+  // If path points to an existing file (e.g. .../dbfs.db), open its parent folder.
+  while (target) {
+    const st = statSync(target, { throwIfNoEntry: false });
+    if (st) {
+      if (!st.isDirectory()) target = dirname(target);
+      break;
+    }
+    const up = dirname(target);
+    if (up === target) {
+      target = resolve(home);
+      break;
+    }
+    target = up;
+  }
+
+  const entries: BrowsePathEntry[] = [];
+  try {
+    for (const dirent of readdirSync(target, { withFileTypes: true })) {
+      const isDir = dirent.isDirectory();
+      if (!isDir && mode !== 'file') continue;
+      if (!isDir && allowedExts.size > 0 && !allowedExts.has(extname(dirent.name).toLowerCase())) {
+        continue;
+      }
+      entries.push({
+        name: dirent.name,
+        path: join(target, dirent.name),
+        is_dir: isDir,
+        is_hidden: dirent.name.startsWith('.'),
+      });
+    }
+  } catch {
+    /* Return empty entries when OS denies permission on a system directory. */
+  }
+
+  entries.sort((a, b) => {
+    if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+    if (a.is_hidden !== b.is_hidden) return a.is_hidden ? 1 : -1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+
+  const up = dirname(target);
+  return {
+    current: target,
+    parent: up !== target ? up : null,
+    entries,
+    shortcuts: buildBrowseShortcuts(home),
+    can_native_pick: process.platform === 'darwin' || process.platform === 'win32',
+  };
+}
+
+/**
+ * Opens the native OS Finder / Explorer dialog when explicitly requested by the user.
+ */
+export async function pickNativeLocalPath(options: {
+  mode: 'dir' | 'file';
+  defaultPath?: string;
+  prompt?: string;
+}): Promise<NativePickResponse> {
+  const promptText = (options.prompt || (options.mode === 'dir' ? '选择文件夹' : '选择文件'))
+    .replace(/["\\]/g, ' ')
+    .slice(0, 80);
+
+  if (process.platform === 'darwin') {
+    const defaultDir = options.defaultPath ? expandHome(options.defaultPath) : '';
+    const existingDefault =
+      defaultDir && existsSync(defaultDir)
+        ? statSync(defaultDir).isDirectory()
+          ? defaultDir
+          : dirname(defaultDir)
+        : '';
+    const escapedDir = existingDefault.replace(/["\\]/g, '\\$&');
+    const locClause = escapedDir ? ` default location POSIX file "${escapedDir}"` : '';
+    const picker =
+      options.mode === 'dir'
+        ? `POSIX path of (choose folder with prompt "${promptText}"${locClause} with invisibles)`
+        : `POSIX path of (choose file with prompt "${promptText}"${locClause} with invisibles)`;
+    try {
+      const { stdout } = await execFileAsync('osascript', ['-e', picker], { timeout: 120_000 });
+      const chosen = stdout.trim().replace(/\/+$/, '') || '/';
+      return { path: chosen, cancelled: false };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/User canceled|-128/i.test(msg)) return { path: null, cancelled: true };
+      return { path: null, cancelled: false, error: '无法打开系统访达选择器，请直接在内置浏览器中选择' };
+    }
+  }
+
+  if (process.platform === 'win32') {
+    const script =
+      options.mode === 'dir'
+        ? "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
+        : "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-STA', '-Command', script],
+        { timeout: 120_000 },
+      );
+      const chosen = stdout.trim();
+      return chosen ? { path: chosen, cancelled: false } : { path: null, cancelled: true };
+    } catch {
+      return { path: null, cancelled: false, error: '无法打开系统资源管理器，请直接在内置浏览器中选择' };
+    }
+  }
+
+  return { path: null, cancelled: false, error: '当前系统不支持原生弹窗，请使用内置路径浏览器' };
 }
 export function discoverLocalDriveSources(home = homedir()): DiscoveredDriveSource[] {
   const sources: DiscoveredDriveSource[] = [];

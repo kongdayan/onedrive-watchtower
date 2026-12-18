@@ -19,14 +19,14 @@ function base(): AppSettings {
 }
 export function getDefaultSettings(): AppSettings {
   const sources = discoverLocalDriveSources();
-  const preferred = ['AI Hub - 文档', 'SJ AI Studio (SH) - 文档'];
   const active =
     sources.find((s) => s.id === 'Business1' && s.status !== 'locked') ??
-    sources.find((s) => s.status !== 'locked' && s.adapter !== 'generic-filesystem');
+    sources.find((s) => s.status !== 'locked' && s.adapter !== 'generic-filesystem') ??
+    sources.find((s) => s.status !== 'locked');
   return {
     ...base(),
     driveSources: sources.map(
-      ({ id, label, adapter, dbfsPath, syncDbPath, mountRootPath, detectedRootFolders }) => ({
+      ({ id, label, adapter, dbfsPath, syncDbPath, mountRootPath }) => ({
         id,
         label,
         adapter,
@@ -35,10 +35,7 @@ export function getDefaultSettings(): AppSettings {
         mountRootPath,
         enabled: id === active?.id,
         pollIntervalMs: 2000,
-        includeRootFolders:
-          id === 'Business1' && preferred.every((n) => detectedRootFolders.includes(n))
-            ? preferred
-            : [],
+        includeRootFolders: [],
       }),
     ),
   };

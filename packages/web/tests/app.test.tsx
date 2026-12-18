@@ -57,9 +57,65 @@ const responses: Record<string, unknown> = {
         label: 'Business1',
         mountRootPath: '/data',
         status: 'ready',
-        detectedRootFolders: [],
+        detectedRootFolders: ['Alpha Docs', 'Beta Lab'],
       },
     ],
+  },
+  '/api/settings/inspect-source': {
+    rootFolders: ['Alpha Docs', 'Beta Lab'],
+    itemCountEstimate: 42,
+    sourceUsed: 'filesystem',
+  },
+  '/api/settings/browse': {
+    current: '/data',
+    parent: '/',
+    entries: [{ name: 'Alpha Docs', path: '/data/Alpha Docs', is_dir: true, is_hidden: false }],
+    shortcuts: [{ label: '主目录 (~)', path: '/data' }],
+    can_native_pick: false,
+  },
+  '/api/search': {
+    items: [file],
+    truncated: false,
+    elapsed_ms: 4.2,
+  },
+  '/api/teams/search': {
+    items: [
+      {
+        id: 'm1',
+        title: 'sj cv and sj projects',
+        file_title: 'sj cv and sj projects-20261204.mp4',
+        conv_topic: 'sj cv',
+        timestamp: '2026-12-04T08:02:38Z',
+        timestamp_ms: Date.parse('2026-12-04T08:02:38Z'),
+        duration: '1:28:18',
+        duration_sec: 5298,
+        content_types: 'Recording+Transcript',
+        transcript_status: 'available',
+        organizer: 'Hui Huang Tan',
+        organizer_id: 'org1',
+        initiator: 'Hui Huang Tan',
+        storage_owner: 'Hui Huang Tan',
+        storage_type: 'MeetingOrganizerOneDrive',
+        storage_bucket: 'OtherUserOneDrive',
+        tenant_label: '',
+        recording_share_url: 'https://surbanajurong-my.sharepoint.com/:v:/p/huihuang_tan/IQ1',
+        recording_web_url: '',
+        teams_recap_url: 'https://teams.microsoft.com/l/meetingrecap?driveId=b1&driveItemId=m1',
+        transcript_api_url: 'https://surbanajurong-my.sharepoint.com/personal/h/_api/v2.1/content',
+        transcript_list_api_url: '',
+        transcript_id: 'tr1',
+        notes_url: '',
+        meeting_join_url: '',
+        drive_id: 'b1',
+        drive_item_id: 'm1',
+        call_id: 'c1',
+        ical_uid: '',
+        conversation_id: '',
+        sources: ['replychains-2'],
+        has_local_transcript: false,
+      },
+    ],
+    elapsed_ms: 1.5,
   },
   '/api/watchlist': { items: [watch] },
   '/api/analytics/tag-pulse': {
@@ -257,6 +313,24 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(el.textContent).toContain('验收');
     await click('tbody button', 'report.md');
     expect(el.textContent).toContain('内容哈希');
+    // Finder no longer duplicates the global search input
+    expect(document.querySelector('#global-search')).toBeNull();
+    // Header unified command search opens without switching away and searches both OneDrive + Teams
+    await click('header button', '搜索云盘文件');
+    const cmdInput = document.querySelector<HTMLInputElement>('#command-search-input');
+    expect(cmdInput).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(cmdInput, 'sj');
+      cmdInput?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 220));
+    });
+    const searchDialogText = document.querySelector('[role=dialog]')?.textContent ?? '';
+    expect(searchDialogText).toContain('report.md');
+    expect(searchDialogText).toContain('sj cv and sj projects');
+    await click('[role=dialog] button', '关闭');
     await click('main button', '编辑关注');
     expect(document.querySelector('textarea')?.value).toBe('验收');
     await click('[role=dialog] button', '取消');
@@ -286,10 +360,21 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     await click('main button', '自动探测');
     await click('main button', '应用此配置');
     expect(document.querySelector('input[value="/data"]')).toBeTruthy();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 180));
+    });
+    await click('main button', 'Alpha Docs');
     await click('main button', '保存配置');
     expect(requests).toContain('PUT /api/settings');
     expect(bodies.get('/api/settings')).toMatchObject({
-      driveSources: [{ id: 'one', mountRootPath: '/data', enabled: true }],
+      driveSources: [
+        {
+          id: 'one',
+          mountRootPath: '/data',
+          enabled: true,
+          includeRootFolders: ['Alpha Docs'],
+        },
+      ],
     });
   } finally {
     await act(async () => root.unmount());

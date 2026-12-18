@@ -4,12 +4,18 @@ import type {
   AppSettings,
   CloudVersionsResponse,
   DigestRequest,
+  DriveSourceConfig,
   LlmConfig,
   SharePointAuthConfig,
   WatchItem,
   WebhookConfig,
 } from '@watchtower/shared';
-import { discoverLocalDriveSources } from '../adapters/discovery.js';
+import {
+  browseLocalPath,
+  discoverLocalDriveSources,
+  inspectDriveSourceRoots,
+  pickNativeLocalPath,
+} from '../adapters/discovery.js';
 import { now, openMetaDb, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import {
   deleteWatchItem,
@@ -51,6 +57,7 @@ import {
   listStoredTeamsMeetings,
   saveAndInterpretTeamsTranscript,
   scanAndStoreTeamsMeetings,
+  searchStoredTeamsMeetings,
 } from '../services/teams-meetings.js';
 import { ingestPushEvents, type PushEvent } from '../services/tree-sync.js';
 import { resolveLocalFilePath, type LiveWatcherService } from '../services/watcher.js';
@@ -823,6 +830,34 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     sources: discoverLocalDriveSources(),
   }));
 
+  app.post<{ Body?: Partial<DriveSourceConfig> }>('/api/settings/inspect-source', (req) =>
+    inspectDriveSourceRoots(req.body ?? {}),
+  );
+
+  app.get<{ Querystring: { path?: string; mode?: string; exts?: string } }>(
+    '/api/settings/browse',
+    (req) => {
+      const mode = req.query.mode === 'file' ? 'file' : 'dir';
+      const exts = stringParam(req.query.exts)
+        ? stringParam(req.query.exts)
+            .split(',')
+            .map((e) => e.trim())
+            .filter(Boolean)
+        : undefined;
+      return browseLocalPath(stringParam(req.query.path) || undefined, { mode, exts });
+    },
+  );
+
+  app.post<{ Body?: { mode?: 'dir' | 'file'; defaultPath?: string; prompt?: string } }>(
+    '/api/settings/pick-native',
+    async (req) =>
+      pickNativeLocalPath({
+        mode: req.body?.mode === 'file' ? 'file' : 'dir',
+        defaultPath: stringParam(req.body?.defaultPath) || undefined,
+        prompt: stringParam(req.body?.prompt) || undefined,
+      }),
+  );
+
   app.post<{ Body?: { siteUrl?: string; sharepoint?: Partial<SharePointAuthConfig> } }>(
     '/api/settings/sharepoint/test',
     async (req, reply) => {
@@ -920,6 +955,13 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       }
     }
     return initial.data;
+  });
+
+  app.get<{ Querystring: { q?: string; limit?: string } }>('/api/teams/search', (req) => {
+    const q = stringParam(req.query.q);
+    if (!q) return { items: [], elapsed_ms: 0 };
+    const limit = intParam(req.query.limit, 30, 1, 100);
+    return withStateDb(stateDbPath, (stateDb) => searchStoredTeamsMeetings(stateDb, q, limit), true);
   });
 
   app.post<{ Body?: { indexedDbPath?: string } }>('/api/teams/scan', (req, reply) => {

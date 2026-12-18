@@ -11,6 +11,7 @@ import {
   parseCallRecordingXML,
   parseTranscriptContent,
   saveAndInterpretTeamsTranscript,
+  searchStoredTeamsMeetings,
 } from '../src/services/teams-meetings.js';
 
 const baseSettings: AppSettings = {
@@ -344,5 +345,14 @@ describe('Teams IndexedDB extraction, VTT parsing, and transcript interpretation
     const listed = listStoredTeamsMeetings(stateDb, baseSettings);
     expect(listed.stats.local_interpreted).toBe(1);
     expect(listed.items[0]?.has_local_transcript).toBe(true);
+
+    // Search matches meeting title, organizer, and saved transcript full text
+    expect(searchStoredTeamsMeetings(stateDb, '发布评审').items.map((m) => m.id)).toEqual([
+      'ITEM_WITH_TR',
+    ]);
+    expect(searchStoredTeamsMeetings(stateDb, '测试环境').items.map((m) => m.id)).toEqual([
+      'ITEM_WITH_TR',
+    ]);
+    expect(searchStoredTeamsMeetings(stateDb, '不存在的关键词').items).toEqual([]);
   });
 });

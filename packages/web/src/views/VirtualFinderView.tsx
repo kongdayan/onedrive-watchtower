@@ -5,7 +5,6 @@ import {
   Columns2,
   Eye,
   HardDrive,
-  Search,
   Star,
   Clock,
   Database,
@@ -28,7 +27,6 @@ import {
 } from '@/store/finderSlice';
 import { Choice, Diff, Empty, FileIcon, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatBytes, formatTimestamp, formatCount, canDiff } from '@/lib/utils';
 
@@ -297,8 +295,8 @@ export function VirtualFinderView() {
   return (
     <div className="flex h-full min-h-[420px] flex-col">
       <div className="shrink-0 space-y-2 border-b px-4 py-3">
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1 overflow-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0 overflow-auto">
             <Segments
               value={scope?.scope_key ?? ''}
               options={scopes.map((s) => [s.scope_key, s.display_name])}
@@ -308,28 +306,16 @@ export function VirtualFinderView() {
               }}
             />
           </div>
-          <div className="relative w-64">
-            <Search size={15} className="absolute left-3 top-2.5 text-muted-foreground" />
-            <Input
-              className="px-9"
-              id="global-search"
-              aria-label="搜索云盘"
-              placeholder="全局搜索文件或目录"
-              value={searchQuery}
-              onChange={(e) => d(setSearchQuery(e.target.value))}
-            />
-            {(searchQuery || smartMode) && (
-              <Button
-                className="absolute top-0.5 right-1"
-                variant="ghost"
-                size="icon"
-                aria-label="返回目录"
-                onClick={() => d(setSearchQuery(''))}
-              >
-                <X />
-              </Button>
-            )}
-          </div>
+          {smartMode && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => d(setSearchQuery(''))}
+            >
+              <X className="size-3.5" />
+              返回目录分栏
+            </Button>
+          )}
         </div>
         <div className="line">
           <Segments

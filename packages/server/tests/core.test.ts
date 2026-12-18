@@ -34,10 +34,14 @@ import {
   stripDbfsName,
 } from '../src/adapters/macos-onedrive-dbfs.js';
 import { SyncEngineOnlyAdapter } from '../src/adapters/sync-engine-only.js';
-import { discoverLocalDriveSources } from '../src/adapters/discovery.js';
+import {
+  browseLocalPath,
+  discoverLocalDriveSources,
+  inspectDriveSourceRoots,
+} from '../src/adapters/discovery.js';
 import { applyEventToMetaDb, ingestPushEvents, type PushEvent } from '../src/services/tree-sync.js';
 import { SseHub } from '../src/services/sse-hub.js';
-import { loadSettings, saveSettings } from '../src/services/settings.js';
+import { getDefaultSettings, loadSettings, saveSettings } from '../src/services/settings.js';
 import { rebuildSnapshotFromSettings } from '../src/services/snapshot.js';
 import { LiveWatcherService, resolveLocalFilePath } from '../src/services/watcher.js';
 
@@ -680,4 +684,37 @@ it('prunes aged update_events and caps LRU doc_diff_cache without touching unrea
       { item_id: 5 },
     ]);
   });
+});
+
+it('inspects source root folders and browses local paths cleanly without hardcoding org folders', () => {
+  const driveRoot = join(dir, 'OneDrive-Acme');
+  mkdirSync(join(driveRoot, 'Project Alpha'), { recursive: true });
+  mkdirSync(join(driveRoot, 'Team Docs'), { recursive: true });
+  mkdirSync(join(driveRoot, '.hidden'), { recursive: true });
+  writeFileSync(join(driveRoot, 'dbfs.db'), '');
+  writeFileSync(join(driveRoot, 'notes.txt'), 'hello');
+
+  const fsInspect = inspectDriveSourceRoots({
+    adapter: 'generic-filesystem',
+    mountRootPath: driveRoot,
+  });
+  expect(fsInspect.sourceUsed).toBe('filesystem');
+  expect(fsInspect.rootFolders).toEqual(['Project Alpha', 'Team Docs']);
+
+  const dirBrowse = browseLocalPath(join(driveRoot, 'dbfs.db'), { mode: 'dir', home: dir });
+  expect(dirBrowse.current).toBe(driveRoot);
+  expect(dirBrowse.entries.map((e) => e.name)).toEqual(['Project Alpha', 'Team Docs', '.hidden']);
+  expect(dirBrowse.entries.find((e) => e.name === '.hidden')?.is_hidden).toBe(true);
+
+  const fileBrowse = browseLocalPath(driveRoot, {
+    mode: 'file',
+    exts: ['.db'],
+    home: dir,
+  });
+  expect(fileBrowse.entries.filter((e) => !e.is_dir).map((e) => e.name)).toEqual(['dbfs.db']);
+
+  const defaults = getDefaultSettings();
+  for (const s of defaults.driveSources) {
+    expect(s.includeRootFolders ?? []).toEqual([]);
+  }
 });
