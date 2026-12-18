@@ -11,6 +11,8 @@ import { setActiveView, toast } from './appSlice';
 
 export interface Column {
   parent: number;
+  sourceId?: string;
+  tag?: string;
   title: string;
   items: TreeItem[];
   selected?: number;
@@ -21,7 +23,9 @@ export interface Column {
 }
 type Mode = 'search' | 'recent' | 'large';
 interface Finder extends Ordering {
+  activeSourceId: string;
   activeScopeKey: string;
+  activeTag: string | null;
   columns: Column[];
   focusedColIndex: number;
   selectedItem: TreeItem | null;
@@ -34,7 +38,9 @@ interface Finder extends Ordering {
   refreshId?: string;
 }
 const initialState: Finder = {
+  activeSourceId: '',
   activeScopeKey: '',
+  activeTag: null,
   columns: [],
   focusedColIndex: 0,
   selectedItem: null,
@@ -55,11 +61,14 @@ async function column(
   order: Ordering,
   selected?: TreeItem,
   depth = 300,
+  extra?: { sourceId?: string; tag?: string },
 ): Promise<Column> {
   const items: TreeItem[] = [];
   let page;
   do {
-    page = await api.children(parent, order, items.length);
+    page = extra?.sourceId || extra?.tag
+      ? await api.children(parent, order, items.length, extra)
+      : await api.children(parent, order, items.length);
     items.push(...page.items);
   } while (page.has_more && items.length < depth && page.items.length);
   const offset = items.length;
@@ -67,6 +76,8 @@ async function column(
   if (selected && !items.some((i) => i.id === selected.id)) items.unshift(selected);
   return {
     parent,
+    sourceId: extra?.sourceId,
+    tag: extra?.tag,
     title,
     selected: selected?.id,
     items,
@@ -75,11 +86,46 @@ async function column(
     offset,
   };
 }
+export const openDrive = thunk(
+  'finder/drive',
+  async (drive: { source_id: string; label: string; fallbackScope?: ScopeSummary }, ctx) => {
+    const col =
+      drive.fallbackScope && !drive.fallbackScope.source_id
+        ? await column(drive.fallbackScope.root_id, drive.fallbackScope.display_name, ctx.getState().finder)
+        : await column(0, drive.label, ctx.getState().finder, undefined, 300, {
+            sourceId: drive.source_id,
+          });
+    return {
+      columns: [col],
+      activeSourceId: drive.source_id,
+      activeScopeKey: drive.fallbackScope?.scope_key ?? '',
+      activeTag: null,
+      focusedColIndex: 0,
+      selectedItem: null,
+      inheritedWatches: [],
+    };
+  },
+);
+export const openTagDrive = thunk('finder/tagDrive', async (tag: string, ctx) => {
+  ctx.dispatch(setActiveView('finder'));
+  const col = await column(-1, tag, ctx.getState().finder, undefined, 300, { tag });
+  return {
+    columns: [col],
+    activeSourceId: '',
+    activeScopeKey: '',
+    activeTag: tag,
+    focusedColIndex: 0,
+    selectedItem: null,
+    inheritedWatches: [],
+  };
+});
 export const openScope = thunk('finder/scope', async (scope: ScopeSummary, ctx) => {
   const columns = [await column(scope.root_id, scope.display_name, ctx.getState().finder)];
   return {
     columns,
+    activeSourceId: scope.source_id ?? '',
     activeScopeKey: scope.scope_key,
+    activeTag: null,
     focusedColIndex: 0,
     selectedItem: null,
     inheritedWatches: [],
@@ -115,11 +161,56 @@ async function buildJumpState(detail: ItemDetailResponse, state: State) {
   const rootName =
     scope?.display_name ??
     (item.parent_id === 0 ? item.name : (scopeRootAncestor?.name ?? item.scope_key));
+  const driveSourceId = scope?.source_id;
+  const driveLabel = scope?.source_label ?? driveSourceId ?? rootName;
+
+  if (driveSourceId) {
+    const chain = ancestors.filter((a) => a.id !== item.id);
+    if (chain[0]?.id === item.parent_id && chain.length > 1) chain.reverse();
+    chain.push(item);
+
+    const colSpecs: Array<{
+      parent: number;
+      title: string;
+      selected?: TreeItem;
+      extra?: { sourceId?: string };
+    }> = [
+      {
+        parent: 0,
+        title: driveLabel,
+        selected: chain[0],
+        extra: { sourceId: driveSourceId },
+      },
+    ];
+    for (let i = 0; i < chain.length; i += 1) {
+      const node = chain[i];
+      if (!node?.is_folder) break;
+      colSpecs.push({
+        parent: node.id,
+        title: node.name,
+        selected: chain[i + 1],
+      });
+    }
+    const columns = await Promise.all(
+      colSpecs.map((spec) => column(spec.parent, spec.title, finder, spec.selected, 300, spec.extra)),
+    );
+    return {
+      columns,
+      activeSourceId: driveSourceId,
+      activeScopeKey: item.scope_key,
+      activeTag: null,
+      focusedColIndex: chain.length - 1,
+      selectedItem: item,
+      inheritedWatches: inherited_watches,
+    };
+  }
 
   if (rootId === item.id) {
     return {
       columns: [await column(item.id, rootName, finder)],
+      activeSourceId: '',
       activeScopeKey: item.scope_key,
+      activeTag: null,
       focusedColIndex: 0,
       selectedItem: item,
       inheritedWatches: inherited_watches,
@@ -138,7 +229,9 @@ async function buildJumpState(detail: ItemDetailResponse, state: State) {
   const columns = await Promise.all(parents.map((p, i) => column(p.id, p.name, finder, path[i])));
   return {
     columns,
+    activeSourceId: '',
     activeScopeKey: item.scope_key,
+    activeTag: null,
     focusedColIndex: path.length - 1,
     selectedItem: item,
     inheritedWatches: inherited_watches,
@@ -163,7 +256,9 @@ export const loadMore = thunk(
     const s = ctx.getState().finder;
     const c = s.columns[index];
     if (!c) throw new Error('目录已经切换');
-    return api.children(c.parent, s, c.offset);
+    return c.sourceId || c.tag
+      ? api.children(c.parent, s, c.offset, { sourceId: c.sourceId, tag: c.tag })
+      : api.children(c.parent, s, c.offset);
   },
   {
     condition: (index, ctx) => {
@@ -197,13 +292,14 @@ export const refreshColumns = thunk(
     const visible = s.columns.slice(0, stop < 0 ? undefined : stop + 1);
     const columns = await Promise.all(
       visible.map((c, i) => {
-        if (p && !p.affected_parent_ids.includes(c.parent) && i !== stop) return c;
+        if (p && !c.tag && !p.affected_parent_ids.includes(c.parent) && i !== stop) return c;
         return column(
           c.parent,
           c.title,
           s,
           i === stop ? undefined : c.items.find((it) => it.id === c.selected),
           c.offset,
+          { sourceId: c.sourceId, tag: c.tag },
         );
       }),
     );
@@ -271,6 +367,8 @@ const finderSlice = createSlice({
       })
       .addMatcher(
         isAnyOf(
+          openDrive.pending,
+          openTagDrive.pending,
           openScope.pending,
           jumpToItem.pending,
           jumpToPath.pending,
@@ -292,7 +390,14 @@ const finderSlice = createSlice({
         },
       )
       .addMatcher(
-        isAnyOf(openScope.fulfilled, jumpToItem.fulfilled, jumpToPath.fulfilled, selectRow.fulfilled),
+        isAnyOf(
+          openDrive.fulfilled,
+          openTagDrive.fulfilled,
+          openScope.fulfilled,
+          jumpToItem.fulfilled,
+          jumpToPath.fulfilled,
+          selectRow.fulfilled,
+        ),
         (s, a) => {
           if (s.request === a.meta.requestId) {
             Object.assign(s, a.payload);
@@ -302,6 +407,8 @@ const finderSlice = createSlice({
       )
       .addMatcher(
         isAnyOf(
+          openDrive.rejected,
+          openTagDrive.rejected,
           openScope.rejected,
           jumpToItem.rejected,
           jumpToPath.rejected,

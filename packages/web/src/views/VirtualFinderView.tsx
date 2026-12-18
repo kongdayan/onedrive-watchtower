@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Check,
   ChevronRight,
@@ -13,6 +13,7 @@ import {
   Database,
   LoaderCircle,
   X,
+  Zap,
 } from 'lucide-react';
 import type { TreeItem } from '@watchtower/shared';
 import type { Ordering } from '@/api/client';
@@ -21,16 +22,21 @@ import { openDiff, openPreview, openWatch, setActiveView, toast } from '@/store/
 import {
   type Column,
   selectRow,
-  openScope,
+  openDrive,
+  openTagDrive,
   jumpToItem,
   smartSearch,
   setSearchQuery,
   setOrdering,
   loadMore,
 } from '@/store/finderSlice';
+import { defaultFilters, setFilters } from '@/store/updatesSlice';
+import { setTagFilter } from '@/store/watchlistSlice';
 import { Choice, Diff, Empty, FileIcon, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { groupScopesByDrive } from '@/lib/drives';
+import { getTagDotColor } from '@/lib/tags';
 import { buildShareableUrl } from '@/lib/urlState';
 import { cn, formatBytes, formatTimestamp, formatCount, canDiff } from '@/lib/utils';
 
@@ -285,7 +291,9 @@ export function VirtualFinderView() {
   const d = useAppDispatch();
   const {
     columns,
+    activeSourceId,
     activeScopeKey,
+    activeTag,
     focusedColIndex,
     selectedItem,
     smartMode,
@@ -302,11 +310,23 @@ export function VirtualFinderView() {
   const maxDiffMb = useAppSelector((s) => s.settings.settings?.maxDiffFileSizeMb);
   const watched = new Set(watches.map((w) => w.item_id));
   const pane = useRef<HTMLDivElement>(null);
-  const scope = scopes.find((s) => s.scope_key === activeScopeKey) ?? scopes[0];
+  const drives = useMemo(() => groupScopesByDrive(scopes), [scopes]);
+  const drive =
+    drives.find((dr) => dr.source_id === activeSourceId) ??
+    drives.find((dr) => dr.scopes.some((s) => s.scope_key === activeScopeKey)) ??
+    drives[0];
+
   useEffect(() => {
-    if (scope && !request && !columns.length && !loading && !smartMode && !searchQuery)
-      d(openScope(scope));
-  }, [d, scope, request, columns.length, loading, smartMode, searchQuery]);
+    if (drive && !request && !columns.length && !loading && !smartMode && !searchQuery && !activeTag) {
+      d(
+        openDrive({
+          source_id: drive.source_id,
+          label: drive.label,
+          fallbackScope: drive.hasExplicitSource ? undefined : drive.scopes[0],
+        }),
+      );
+    }
+  }, [d, drive, request, columns.length, loading, smartMode, searchQuery, activeTag]);
   useEffect(() => {
     if (!searchQuery.trim() || smartMode) return;
     const timer = setTimeout(() => d(smartSearch({ mode: 'search', q: searchQuery })), 280);
@@ -315,12 +335,24 @@ export function VirtualFinderView() {
   useEffect(() => {
     const el = pane.current;
     if (el) el.scrollLeft = el.scrollWidth;
-  }, [columns.length, activeScopeKey, selectedItem?.id, smartMode]);
+  }, [columns.length, activeSourceId, activeScopeKey, activeTag, selectedItem?.id, smartMode]);
   function change(v: Partial<Ordering>) {
     d(setOrdering(v));
+    if (activeTag) {
+      d(openTagDrive(activeTag));
+      return;
+    }
     const folder = selectedItem?.is_folder ? selectedItem.id : selectedItem?.parent_id;
-    if (folder != null && folder !== scope?.root_id) d(jumpToItem(folder));
-    else if (scope) d(openScope(scope));
+    if (folder != null && folder > 0) d(jumpToItem(folder));
+    else if (drive) {
+      d(
+        openDrive({
+          source_id: drive.source_id,
+          label: drive.label,
+          fallbackScope: drive.hasExplicitSource ? undefined : drive.scopes[0],
+        }),
+      );
+    }
   }
   function key(e: KeyboardEvent) {
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
@@ -345,16 +377,73 @@ export function VirtualFinderView() {
     <div className="flex h-full min-h-[420px] flex-col">
       <div className="shrink-0 space-y-2 border-b px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="min-w-0 overflow-auto">
-            <Segments
-              value={scope?.scope_key ?? ''}
-              options={scopes.map((s) => [s.scope_key, s.display_name])}
-              onChange={(k) => {
-                const next = scopes.find((s) => s.scope_key === k);
-                if (next) d(openScope(next));
-              }}
-            />
-          </div>
+          {activeTag ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
+                <span className={cn('size-2 rounded-full', getTagDotColor(activeTag))} />
+                标签盘 · {activeTag}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  d(setFilters({ ...defaultFilters, tag: activeTag }));
+                  d(setActiveView('updates'));
+                }}
+              >
+                <Zap className="size-3.5 text-blue-500" />
+                查看更新流
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  d(setTagFilter(activeTag));
+                  d(setActiveView('watchlist'));
+                }}
+              >
+                <Star className="size-3.5 text-amber-500" />
+                管理关注
+              </Button>
+              {drive && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    d(
+                      openDrive({
+                        source_id: drive.source_id,
+                        label: drive.label,
+                        fallbackScope: drive.hasExplicitSource ? undefined : drive.scopes[0],
+                      }),
+                    )
+                  }
+                >
+                  <HardDrive className="size-3.5" />
+                  返回云盘
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="min-w-0 overflow-auto">
+              <Segments
+                value={drive?.source_id ?? ''}
+                options={drives.map((dr) => [dr.source_id, dr.label])}
+                onChange={(sid) => {
+                  const next = drives.find((dr) => dr.source_id === sid);
+                  if (next) {
+                    d(
+                      openDrive({
+                        source_id: next.source_id,
+                        label: next.label,
+                        fallbackScope: next.hasExplicitSource ? undefined : next.scopes[0],
+                      }),
+                    );
+                  }
+                }}
+              />
+            </div>
+          )}
           {smartMode && (
             <Button
               size="sm"
@@ -469,14 +558,26 @@ export function VirtualFinderView() {
                 index={i}
                 watched={watched}
                 maxDiffMb={maxDiffMb}
-                key={c.parent}
+                key={`${c.parent}:${c.sourceId ?? ''}:${c.tag ?? ''}`}
               />
             ))}
             {!columns.length && (
               <div className="m-auto">
                 <Empty busy={loading}>
-                  {scope ? (
-                    <Button onClick={() => d(openScope(scope))}>重新打开目录</Button>
+                  {drive ? (
+                    <Button
+                      onClick={() =>
+                        d(
+                          openDrive({
+                            source_id: drive.source_id,
+                            label: drive.label,
+                            fallbackScope: drive.hasExplicitSource ? undefined : drive.scopes[0],
+                          }),
+                        )
+                      }
+                    >
+                      重新打开目录
+                    </Button>
                   ) : (
                     <Button onClick={() => d(setActiveView('settings'))}>配置云盘数据源</Button>
                   )}
@@ -489,18 +590,11 @@ export function VirtualFinderView() {
               <Inspector item={selectedItem} />
             ) : (
               <div className="p-4">
-                {scope && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    onClick={() => d(jumpToItem(scope.root_id))}
-                  >
-                    <FileIcon folder />
-                    管理当前云盘根目录关注
-                  </Button>
-                )}
-                <Empty>选择文件或文件夹查看详情</Empty>
+                <Empty>
+                  {activeTag
+                    ? `点击左侧「${activeTag}」标签下的文件夹展开浏览`
+                    : '选择文件或文件夹查看详情'}
+                </Empty>
               </div>
             )}
           </aside>
@@ -510,10 +604,14 @@ export function VirtualFinderView() {
         <p className="flex-1 truncate" title={path.join('/')}>
           {smartMode
             ? '筛选结果 · ' + searchResults.length + ' 项'
-            : [scope?.display_name, ...path].join(' / ')}
+            : activeTag
+              ? ['标签盘 · ' + activeTag, ...path].join(' / ')
+              : [drive?.label, ...path].join(' / ')}
         </p>
         <span className="sub">
-          OneDrive 云盘 · {formatCount(scope?.total_files)} 个文件 · {formatBytes(scope?.total_size ?? 0)}
+          {activeTag
+            ? `标签盘 · ${formatCount(columns[0]?.total ?? 0)} 个已关注项目`
+            : `${drive?.label ?? 'OneDrive 云盘'} · ${formatCount(drive?.total_files)} 个文件 · ${formatBytes(drive?.total_size ?? 0)}`}
         </span>
       </footer>
     </div>

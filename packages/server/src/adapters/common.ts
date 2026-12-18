@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import type { DriveSourceConfig, ScopeSummary, TreeItem } from '@watchtower/shared';
-import { ensureMetaSchema, now, rows, transaction, withMetaDb } from '../db/database.js';
+import { count, ensureMetaSchema, now, rows, transaction, withMetaDb } from '../db/database.js';
 import { itemWriter, saveScope } from '../db/tree.js';
 import type { PushEvent } from '../services/tree-sync.js';
 import type { DriveAdapter, PollOptions, Scan } from './types.js';
@@ -102,10 +102,14 @@ export function publish(file: string, scans: { source: DriveSourceConfig; scan: 
       (db) =>
         transaction(db, () => {
           const write = itemWriter(db);
-          const info = db.prepare('INSERT INTO meta_info(key,value) VALUES (?,?)');
+          const info = db.prepare('INSERT OR REPLACE INTO meta_info(key,value) VALUES (?,?)');
+          const syncedAt = now();
           let total_nodes = 0;
           for (const { source, scan } of scans) {
             info.run('cursor:' + source.id, String(scan.cursor));
+            info.run('synced_at:' + source.id, String(syncedAt));
+            info.run('nodes:' + source.id, String(scan.items.length));
+            info.run('source_label:' + source.id, source.label);
             for (const i of scan.items) write(i);
             total_nodes += scan.items.length;
             for (const root of scan.items) {
@@ -114,7 +118,7 @@ export function publish(file: string, scans: { source: DriveSourceConfig; scan: 
               info.run('source:' + root.scope_key, source.id);
             }
           }
-          info.run('generated_at', String(now()));
+          info.run('generated_at', String(syncedAt));
           info.run('total_nodes', String(total_nodes));
           db.exec('ANALYZE');
           return { total_nodes, scopes: rows<ScopeSummary>(db, 'SELECT * FROM scopes') };
@@ -126,6 +130,66 @@ export function publish(file: string, scans: { source: DriveSourceConfig; scan: 
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+/**
+ * Atomically replaces only a single drive source's scopes and items inside metaDb
+ * without touching or re-scanning any other configured cloud drive.
+ */
+export function publishSingleSource(file: string, source: DriveSourceConfig, scan: Scan) {
+  ensureMetaSchema(file);
+  return withMetaDb(
+    file,
+    (db) =>
+      transaction(db, () => {
+        const syncedAt = now();
+        const oldScopeKeys = new Set<string>(
+          rows<{ sk: string }>(
+            db,
+            "SELECT substr(key, 8) AS sk FROM meta_info WHERE key LIKE 'source:%' AND value=?",
+            source.id,
+          ).map((r) => r.sk),
+        );
+        for (const root of scan.items) {
+          if (!root.parent_id && root.scope_key) oldScopeKeys.add(root.scope_key);
+        }
+
+        const delItems = db.prepare('DELETE FROM items WHERE scope_key=?');
+        const delScope = db.prepare('DELETE FROM scopes WHERE scope_key=?');
+        const delInfo = db.prepare('DELETE FROM meta_info WHERE key=?');
+        for (const sk of oldScopeKeys) {
+          delItems.run(sk);
+          delScope.run(sk);
+          delInfo.run('source:' + sk);
+        }
+
+        const write = itemWriter(db);
+        const info = db.prepare('INSERT OR REPLACE INTO meta_info(key,value) VALUES (?,?)');
+        for (const item of scan.items) write(item);
+        for (const root of scan.items) {
+          if (root.parent_id) continue;
+          saveScope(db, root, scan.urls?.get(root.id));
+          info.run('source:' + root.scope_key, source.id);
+        }
+
+        const total_nodes = count(db, 'SELECT count(*) n FROM items');
+        info.run('cursor:' + source.id, String(scan.cursor));
+        info.run('synced_at:' + source.id, String(syncedAt));
+        info.run('nodes:' + source.id, String(scan.items.length));
+        info.run('source_label:' + source.id, source.label);
+        info.run('generated_at', String(syncedAt));
+        info.run('total_nodes', String(total_nodes));
+        db.exec('ANALYZE');
+
+        return {
+          total_nodes,
+          source_nodes: scan.items.length,
+          synced_at: syncedAt,
+          scopes: rows<ScopeSummary>(db, 'SELECT * FROM scopes'),
+        };
+      }),
+    false,
+  );
 }
 export abstract class SnapshotAdapter implements DriveAdapter {
   abstract readonly type: DriveAdapter['type'];

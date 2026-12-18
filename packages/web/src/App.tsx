@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Grid2X2,
@@ -25,9 +25,12 @@ import {
   toast,
   type View,
 } from './store/appSlice';
-import { jumpToPath, smartSearch } from './store/finderSlice';
+import { jumpToPath, openDrive, openTagDrive, smartSearch } from './store/finderSlice';
 import { openTeamsMeeting } from './store/teamsSlice';
 import { setFilters } from './store/updatesSlice';
+import { setTagFilter } from './store/watchlistSlice';
+import { groupScopesByDrive } from './lib/drives';
+import { collectTagSuggestions, getTagDotColor } from './lib/tags';
 import { buildAppUrl, parseAppUrl } from './lib/urlState';
 import { cn, formatBytes, formatCount } from './lib/utils';
 import { Button } from './components/ui/button';
@@ -103,6 +106,7 @@ export function App() {
   const {
     selectedItem: finderSelectedItem,
     activeScopeKey: finderScopeKey,
+    activeTag: finderActiveTag,
     smartMode: finderSmartMode,
   } = useAppSelector((s) => s.finder);
   const {
@@ -112,9 +116,13 @@ export function App() {
     action: updatesAction,
   } = useAppSelector((s) => s.updates);
   const activeMeetingId = useAppSelector((s) => s.teams.activeMeetingId);
-  const count = useAppSelector((s) => s.watchlist.items.length);
+  const watches = useAppSelector((s) => s.watchlist.items);
+  const count = watches.length;
+  const sidebarTags = useMemo(() => collectTagSuggestions(watches), [watches]);
+  const drives = useMemo(() => groupScopesByDrive(scopes), [scopes]);
   const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
-  const [title, , Page] = pages[activeView];
+  const [baseTitle, , Page] = pages[activeView];
+  const title = activeView === 'finder' && finderActiveTag ? `标签盘 · ${finderActiveTag}` : baseTitle;
   const files = scopes.reduce((n, x) => n + x.total_files, 0);
   const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
   const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
@@ -131,7 +139,27 @@ export function App() {
       d(openTeamsMeeting(null));
       d(openWatch(null));
       d(setSearchOpen(false));
+      if (next === 'finder' && finderActiveTag && drives[0]) {
+        d(
+          openDrive({
+            source_id: drives[0].source_id,
+            label: drives[0].label,
+            fallbackScope: drives[0].hasExplicitSource ? undefined : drives[0].scopes[0],
+          }),
+        );
+      }
       d(setActiveView(next));
+    },
+    [d, finderActiveTag, drives],
+  );
+
+  const navigateTagDrive = useCallback(
+    (tag: string) => {
+      d(openDiff(null));
+      d(openTeamsMeeting(null));
+      d(openWatch(null));
+      d(setSearchOpen(false));
+      void d(openTagDrive(tag));
     },
     [d],
   );
@@ -156,6 +184,8 @@ export function App() {
     if (parsed.smartMode) {
       d(setActiveView('finder'));
       pending.push(d(smartSearch({ mode: parsed.smartMode })));
+    } else if (parsed.finderTag) {
+      pending.push(d(openTagDrive(parsed.finderTag)));
     } else if (parsed.path) {
       pending.push(
         d(jumpToPath(parsed.path)).catch(() => {
@@ -213,14 +243,15 @@ export function App() {
 
   const activeScope = scopes.find((s) => s.scope_key === finderScopeKey);
   const finderUrlPath =
-    finderSelectedItem?.path ?? (activeScope ? '/' + activeScope.display_name : '');
+    finderSelectedItem?.path ?? (!finderActiveTag && activeScope ? '/' + activeScope.display_name : '');
 
-  // Passively reflect current view, OneDrive path, diff file path, and Teams meeting into browser URL
+  // Passively reflect current view, OneDrive path, Tag drive, diff file path, and Teams meeting into browser URL
   useEffect(() => {
     if (!urlHydrated || typeof window === 'undefined') return;
     const nextUrl = buildAppUrl({
       view: activeView,
       finderPath: finderUrlPath,
+      finderTag: finderActiveTag,
       smartMode: finderSmartMode,
       diffId: activeDiffItemId,
       diffPath: activeDiffItemPath,
@@ -245,6 +276,7 @@ export function App() {
     urlHydrated,
     activeView,
     finderUrlPath,
+    finderActiveTag,
     finderSmartMode,
     activeDiffItemId,
     activeDiffItemPath,
@@ -343,10 +375,66 @@ export function App() {
         <nav aria-label="主功能导航" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-0.5 py-0.5">
           {(Object.keys(pages) as View[]).map((k) => {
             const [name, Icon] = pages[k];
-            const isActive = activeView === k;
+            const isActive = activeView === k && !(k === 'finder' && finderActiveTag);
             return (
               <div key={k}>
-                {(k === 'finder' || k === 'settings') && <Separator className="my-2.5" />}
+                {k === 'finder' && <Separator className="my-2.5" />}
+                {k === 'settings' && sidebarTags.length > 0 && (
+                  <>
+                    <Separator className="my-2.5" />
+                    {!collapsed && (
+                      <p className="mx-2 mb-1.5 mt-0.5 text-[11px] font-medium text-muted-foreground">
+                        标签盘
+                      </p>
+                    )}
+                    <div className="space-y-0.5">
+                      {sidebarTags.slice(0, 6).map(({ tag, count: tagCount }) => {
+                        const tagActive = activeView === 'finder' && finderActiveTag === tag;
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            title={collapsed ? `标签盘：${tag}` : `查看「${tag}」下的所有关注文件夹`}
+                            aria-current={tagActive ? 'page' : undefined}
+                            onClick={() => navigateTagDrive(tag)}
+                            className={cn(
+                              'flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
+                              collapsed && 'justify-center px-0',
+                              tagActive && 'border-border bg-card text-foreground shadow-xs',
+                            )}
+                          >
+                            <span
+                              className={cn('size-2.5 shrink-0 rounded-full', getTagDotColor(tag))}
+                            />
+                            {!collapsed && (
+                              <>
+                                <span className="min-w-0 flex-1 truncate">{tag}</span>
+                                {tagCount != null && (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {tagCount}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </button>
+                        );
+                      })}
+                      {!collapsed && sidebarTags.length > 6 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            d(setTagFilter(''));
+                            navigateView('watchlist');
+                          }}
+                          className="w-full rounded-lg px-2.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          查看全部 {sidebarTags.length} 个标签…
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+                {k === 'settings' && <Separator className="my-2.5" />}
                 {!collapsed && (k === 'pulse' || k === 'finder') && (
                   <p className="mx-2 mb-1.5 mt-0.5 text-[11px] font-medium text-muted-foreground">
                     {k === 'pulse' ? '业务洞察' : '云盘与会议'}
@@ -384,7 +472,7 @@ export function App() {
                             variant={online ? 'success' : 'secondary'}
                             className="h-5 rounded-full px-1.5 text-[10px]"
                           >
-                            LIVE
+                            实时
                           </Badge>
                         ))}
                       {k === 'teams' && teamsCount > 0 && (

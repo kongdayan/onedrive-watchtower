@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { AppSettings, DriveSourceConfig } from '@watchtower/shared';
+import type { AppSettings, DriveSourceConfig, WatcherStatus } from '@watchtower/shared';
 import { enabledSources } from '../adapters/common.js';
 import { getAdapter, type DriveAdapter } from '../adapters/index.js';
 import { pruneStateDb, withMetaDb, withStateDb } from '../db/database.js';
@@ -80,6 +80,8 @@ interface Task {
   stamp?: string | null;
   timer?: NodeJS.Timeout;
   online: boolean;
+  lastPollAt: number;
+  lastError?: string;
 }
 export class LiveWatcherService {
   private readonly cursorFile: string;
@@ -125,6 +127,7 @@ export class LiveWatcherService {
         adapter: getAdapter(source.adapter),
         cursor: Number.isSafeInteger(saved) ? (saved ?? null) : null,
         online: false,
+        lastPollAt: 0,
       });
     }
     await Promise.all([...this.tasks.values()].map((task) => this.tick(task, generation)));
@@ -227,9 +230,13 @@ export class LiveWatcherService {
         task.stamp = stamp;
       }
       task.online = true;
+      task.lastPollAt = Math.floor(Date.now() / 1000);
+      task.lastError = undefined;
     } catch (error) {
       if (generation !== this.generation) return;
       task.online = false;
+      task.lastPollAt = Math.floor(Date.now() / 1000);
+      task.lastError = error instanceof Error ? error.message : String(error);
       task.adapter = getAdapter(source.adapter);
       console.warn(
         'Drive polling failed',
@@ -241,6 +248,14 @@ export class LiveWatcherService {
     const active_adapters = [...this.tasks.values()]
       .filter((t) => t.online)
       .map((t) => t.source.adapter);
+    const sources: NonNullable<WatcherStatus['sources']> = {};
+    for (const [id, t] of this.tasks) {
+      sources[id] = {
+        online: t.online,
+        last_poll_at: t.lastPollAt,
+        ...(t.lastError ? { last_error: t.lastError } : {}),
+      };
+    }
     this.hub.heartbeat({
       connected: !!active_adapters.length,
       online: !!active_adapters.length,
@@ -248,6 +263,7 @@ export class LiveWatcherService {
       pid: process.pid,
       mode: 'local',
       active_adapters,
+      sources,
     });
     task.timer = setTimeout(
       () => void this.tick(task, generation),

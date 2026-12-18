@@ -6,7 +6,13 @@ import {
   type PayloadAction,
 } from '@reduxjs/toolkit';
 import { api } from '@/api/client';
-import type { RootsResponse, UpdateEvent, WatcherStatus, PerfMetrics } from '@watchtower/shared';
+import type {
+  DriveSourceSyncStatus,
+  RootsResponse,
+  UpdateEvent,
+  WatcherStatus,
+  PerfMetrics,
+} from '@watchtower/shared';
 export type View =
   | 'pulse'
   | 'matrix'
@@ -41,6 +47,7 @@ interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   activeDiffTab: DiffModalTab;
   watchDialogTarget: Target | null;
   searchOpen: boolean;
+  sourceStatuses: DriveSourceSyncStatus[];
   ready: boolean;
 }
 const initialState: AppState = {
@@ -58,6 +65,7 @@ const initialState: AppState = {
   activeDiffTab: 'diff',
   watchDialogTarget: null,
   searchOpen: false,
+  sourceStatuses: [],
   ready: false,
 };
 export const fetchRoots = createAsyncThunk('app/roots', api.roots);
@@ -154,6 +162,7 @@ const appSlice = createSlice({
       s.watcher = p.watcher;
       s.perf = p.perf;
       s.unreadWatched = p.unread_watched;
+      if (p.source_statuses) s.sourceStatuses = p.source_statuses;
       s.ready = true;
     })
       .addCase(fetchAlerts.fulfilled, (s, a) => mergeAlerts(s, a.payload))

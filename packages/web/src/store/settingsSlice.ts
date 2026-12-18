@@ -6,23 +6,35 @@ export const updateSettings = createAsyncThunk('settings/save', api.updateSettin
 export const discoverSources = createAsyncThunk('settings/discover', api.discover);
 export const rebuildSnapshot = createAsyncThunk('settings/rebuild', async () => {
   const result = await api.rebuild();
-  if (!result.ok) throw new Error('重建失败');
+  if (!result.ok) throw new Error('同步失败');
   return result;
 });
+export const rebuildSourceSnapshot = createAsyncThunk(
+  'settings/rebuildSource',
+  async (sourceId: string) => {
+    const result = await api.rebuildSource(sourceId);
+    if (!result.ok) throw new Error('同步该云盘失败');
+    return result;
+  },
+);
 interface Settings {
   settings: AppSettings | null;
   discovered: DiscoveredDriveSource[];
   rebuilding: boolean;
+  rebuildingSourceIds: string[];
   saving: boolean;
   discovering: boolean;
   result?: Awaited<ReturnType<typeof api.rebuild>>;
+  sourceResults: Record<string, { duration_ms: number; source_nodes: number; synced_at: number }>;
 }
 const initialState: Settings = {
   settings: null,
   discovered: [],
   rebuilding: false,
+  rebuildingSourceIds: [],
   saving: false,
   discovering: false,
+  sourceResults: {},
 };
 const settingsSlice = createSlice({
   name: 'settings',
@@ -62,6 +74,22 @@ const settingsSlice = createSlice({
       })
       .addCase(rebuildSnapshot.rejected, (s) => {
         s.rebuilding = false;
+      })
+      .addCase(rebuildSourceSnapshot.pending, (s, a) => {
+        if (!s.rebuildingSourceIds.includes(a.meta.arg)) {
+          s.rebuildingSourceIds.push(a.meta.arg);
+        }
+      })
+      .addCase(rebuildSourceSnapshot.fulfilled, (s, a) => {
+        s.rebuildingSourceIds = s.rebuildingSourceIds.filter((id) => id !== a.meta.arg);
+        s.sourceResults[a.payload.source_id] = {
+          duration_ms: a.payload.duration_ms,
+          source_nodes: a.payload.source_nodes,
+          synced_at: a.payload.synced_at,
+        };
+      })
+      .addCase(rebuildSourceSnapshot.rejected, (s, a) => {
+        s.rebuildingSourceIds = s.rebuildingSourceIds.filter((id) => id !== a.meta.arg);
       });
   },
 });

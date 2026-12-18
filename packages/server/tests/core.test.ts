@@ -16,6 +16,7 @@ import {
 } from '../src/db/database.js';
 import {
   deleteWatchItem,
+  getDriveSourceStatuses,
   getScopesAndMeta,
   listWatchlist,
   markUpdatesRead,
@@ -43,7 +44,10 @@ import {
 import { applyEventToMetaDb, ingestPushEvents, type PushEvent } from '../src/services/tree-sync.js';
 import { SseHub } from '../src/services/sse-hub.js';
 import { getDefaultSettings, loadSettings, saveSettings } from '../src/services/settings.js';
-import { rebuildSnapshotFromSettings } from '../src/services/snapshot.js';
+import {
+  rebuildSingleSourceSnapshot,
+  rebuildSnapshotFromSettings,
+} from '../src/services/snapshot.js';
 import { LiveWatcherService, resolveLocalFilePath } from '../src/services/watcher.js';
 
 let dir: string, meta: string, state: string, hub: SseHub, watcher: LiveWatcherService;
@@ -740,5 +744,66 @@ it('resolves OneDrive items by full path with Unicode normalization and optional
     const fallback = queryItemByPath(m, s, '/A/20 Projects/deleted.docx', { fallbackParent: true });
     expect(fallback?.exact).toBe(false);
     expect(fallback?.item.id).toBe(11);
+  });
+});
+
+it('syncs individual cloud drives independently, queries drive roots, and serves cross-drive Tag drives', async () => {
+  const driveA = join(dir, 'drive-a');
+  const driveB = join(dir, 'drive-b');
+  mkdirSync(join(driveA, 'Alpha'), { recursive: true });
+  mkdirSync(join(driveA, 'Beta'), { recursive: true });
+  writeFileSync(join(driveA, 'Alpha', 'a.md'), 'alpha');
+  mkdirSync(join(driveB, 'Obsidian'), { recursive: true });
+  writeFileSync(join(driveB, 'Obsidian', 'note.md'), 'personal');
+
+  const srcA: DriveSourceConfig = {
+    id: 'driveA',
+    label: 'OneDrive Business',
+    adapter: 'generic-filesystem',
+    mountRootPath: driveA,
+    includeRootFolders: ['Alpha', 'Beta'],
+    enabled: true,
+  };
+  const srcB: DriveSourceConfig = {
+    id: 'driveB',
+    label: 'OneDrive Personal',
+    adapter: 'generic-filesystem',
+    mountRootPath: driveB,
+    includeRootFolders: ['Obsidian'],
+    enabled: true,
+  };
+  withStateDb(state, (s) => saveSettings(s, { driveSources: [srcA, srcB] }));
+
+  // Sync only Drive A first
+  const resA = await rebuildSingleSourceSnapshot(state, meta, hub, 'driveA');
+  expect(resA.source_id).toBe('driveA');
+  expect(resA.scopes.map((sc) => sc.display_name).sort()).toEqual(['Alpha', 'Beta']);
+
+  // Now sync only Drive B — Drive A scopes must remain intact!
+  const resB = await rebuildSingleSourceSnapshot(state, meta, hub, 'driveB');
+  expect(resB.source_id).toBe('driveB');
+  expect(resB.scopes.map((sc) => sc.display_name).sort()).toEqual(['Alpha', 'Beta', 'Obsidian']);
+
+  read((m, s) => {
+    const statuses = getDriveSourceStatuses(m, s);
+    expect(statuses.find((st) => st.source_id === 'driveA')?.scope_count).toBe(2);
+    expect(statuses.find((st) => st.source_id === 'driveB')?.scope_count).toBe(1);
+    expect(statuses.find((st) => st.source_id === 'driveB')?.last_synced_at).toBeGreaterThan(0);
+
+    // Drive-scoped parent_id=0 returns ONLY that drive's top-level folders
+    const driveARoots = queryChildren(m, s, { parentId: 0, sourceId: 'driveA' });
+    expect(driveARoots.items.map((i) => i.name).sort()).toEqual(['Alpha', 'Beta']);
+    const driveBRoots = queryChildren(m, s, { parentId: 0, sourceId: 'driveB' });
+    expect(driveBRoots.items.map((i) => i.name)).toEqual(['Obsidian']);
+
+    // Tag one folder on Drive A and one folder on Drive B with the same Tag
+    const alphaId = driveARoots.items.find((i) => i.name === 'Alpha')!.id;
+    const obsId = driveBRoots.items[0]!.id;
+    upsertWatchItem(s, m, { item_id: alphaId, tags: ['研究'] });
+    upsertWatchItem(s, m, { item_id: obsId, tags: ['研究'] });
+
+    // Cross-drive Tag virtual drive returns BOTH folders together
+    const tagDrive = queryChildren(m, s, { parentId: -1, tag: '研究' });
+    expect(tagDrive.items.map((i) => i.name).sort()).toEqual(['Alpha', 'Obsidian']);
   });
 });

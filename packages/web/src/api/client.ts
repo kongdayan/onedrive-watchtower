@@ -9,6 +9,7 @@ import type {
   DocDiffResult,
   DocPreviewResult,
   DriveSourceConfig,
+  DriveSourceSyncStatus,
   InspectSourceResponse,
   ItemDetailResponse,
   LlmConfig,
@@ -66,10 +67,24 @@ function query(path: string, params: Record<string, string | number>) {
 }
 export const api = {
   roots: () => request<RootsResponse>('roots'),
-  children: (parent_id: number, { sort, order, filter }: Ordering, offset = 0) =>
-    request<ChildrenResponse>(
-      query('children', { parent_id, sort, order, filter, offset, limit: 300 }),
-    ),
+  children: (
+    parent_id: number,
+    { sort, order, filter }: Ordering,
+    offset = 0,
+    extra?: { sourceId?: string; tag?: string },
+  ) => {
+    const params: Record<string, string | number> = {
+      parent_id,
+      sort,
+      order,
+      filter,
+      offset,
+      limit: 300,
+    };
+    if (extra?.sourceId) params.source_id = extra.sourceId;
+    if (extra?.tag) params.tag = extra.tag;
+    return request<ChildrenResponse>(query('children', params));
+  },
   item: (id: number) => request<ItemDetailResponse>('item?id=' + id),
   itemByPath: (path: string, fallbackParent = false) =>
     request<ItemDetailResponse & { exact: boolean }>(
@@ -190,11 +205,22 @@ export const api = {
   },
   pickNativePath: (body: { mode: 'dir' | 'file'; defaultPath?: string; prompt?: string }) =>
     request<NativePickResponse>('settings/pick-native', 'POST', body),
+  sourceStatuses: () => request<{ sources: DriveSourceSyncStatus[] }>('settings/sources/status'),
   rebuild: () =>
     request<{ ok: boolean; duration_ms: number; total_nodes: number; scopes: ScopeSummary[] }>(
       'snapshot/rebuild',
       'POST',
     ),
+  rebuildSource: (sourceId: string) =>
+    request<{
+      ok: boolean;
+      source_id: string;
+      duration_ms: number;
+      source_nodes: number;
+      synced_at: number;
+      total_nodes: number;
+      scopes: ScopeSummary[];
+    }>('snapshot/rebuild/' + encodeURIComponent(sourceId), 'POST'),
   teamsMeetings: () => request<TeamsMeetingsResponse>('teams/meetings'),
   searchTeams: (q: string, limit = 30) =>
     request<TeamsSearchResponse>(query('teams/search', { q, limit })),

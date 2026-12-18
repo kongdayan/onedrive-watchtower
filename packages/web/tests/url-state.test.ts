@@ -80,5 +80,13 @@ describe('urlState deep-link codec', () => {
     const shorthand = parseAppUrl(new URL('/?path=/A/B/file.docx', 'http://127.0.0.1:8765'));
     expect(shorthand.view).toBe('finder');
     expect(shorthand.path).toBe('/A/B/file.docx');
+
+    const tagDriveUrl = buildAppUrl({ view: 'finder', finderTag: '核心项目', finderPath: '/A/B' });
+    expect(tagDriveUrl).toContain('/finder?tag=');
+    expect(tagDriveUrl).toContain('&path=/A/B');
+    const parsedTag = parseAppUrl(new URL(tagDriveUrl, 'http://127.0.0.1:8765'));
+    expect(parsedTag.view).toBe('finder');
+    expect(parsedTag.finderTag).toBe('核心项目');
+    expect(parsedTag.path).toBe('/A/B');
   });
 });

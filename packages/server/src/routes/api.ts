@@ -19,6 +19,7 @@ import {
 import { now, openMetaDb, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import {
   deleteWatchItem,
+  getDriveSourceStatuses,
   getScopesAndMeta,
   listWatchlist,
   markUpdatesRead,
@@ -49,7 +50,10 @@ import {
   listSharePointVersions,
   testSharePointConnection,
 } from '../services/sharepoint.js';
-import { rebuildSnapshotFromSettings } from '../services/snapshot.js';
+import {
+  rebuildSingleSourceSnapshot,
+  rebuildSnapshotFromSettings,
+} from '../services/snapshot.js';
 import type { SseHub } from '../services/sse-hub.js';
 import {
   fetchTeamsTranscriptFromSharePointApi,
@@ -100,6 +104,7 @@ function errorMessage(error: unknown, fallback: string): string {
 export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
   const { stateDbPath, metaDbPath, hub } = ctx;
   let rebuilding = false;
+  const rebuildingSources = new Set<string>();
 
   const fileSizeMb = (p: string): number => {
     let bytes = 0;
@@ -151,21 +156,32 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
   }));
 
   app.get('/api/roots', () => {
-    const data = withMetaDb(metaDbPath, (metaDb) =>
-      withStateDb(stateDbPath, (stateDb) => getScopesAndMeta(metaDb, stateDb), true),
+    const watcher = hub.getWatcherStatus();
+    const { data, source_statuses } = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => ({
+          data: getScopesAndMeta(metaDb, stateDb),
+          source_statuses: getDriveSourceStatuses(metaDb, stateDb, watcher),
+        }),
+        true,
+      ),
     );
     const totalNodes = Number(data.meta.total_nodes);
     if (Number.isFinite(totalNodes) && totalNodes >= 0) hub.setIndexedNodes(totalNodes);
     return {
       ...data,
-      watcher: hub.getWatcherStatus(),
+      watcher,
       perf: getPerfWithStorage(Number.isFinite(totalNodes) ? totalNodes : undefined),
+      source_statuses,
     };
   });
 
   app.get<{
     Querystring: {
       parent_id?: string;
+      source_id?: string;
+      tag?: string;
       sort?: string;
       order?: string;
       filter?: string;
@@ -182,6 +198,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
         (stateDb) =>
           queryChildren(metaDb, stateDb, {
             parentId,
+            sourceId: stringParam(req.query.source_id) || undefined,
+            tag: stringParam(req.query.tag) || undefined,
             sort: stringParam(req.query.sort) || undefined,
             order: stringParam(req.query.order) || undefined,
             filter: stringParam(req.query.filter) || undefined,
@@ -931,9 +949,19 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     },
   );
 
+  app.get('/api/settings/sources/status', () => ({
+    sources: withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => getDriveSourceStatuses(metaDb, stateDb, hub.getWatcherStatus()),
+        true,
+      ),
+    ),
+  }));
+
   app.post('/api/snapshot/rebuild', async (_req, reply) => {
-    if (rebuilding) {
-      return reply.code(409).send({ message: '目录快照正在重建中，请稍候' });
+    if (rebuilding || rebuildingSources.size > 0) {
+      return reply.code(409).send({ message: '云盘目录正在同步中，请稍候' });
     }
     rebuilding = true;
     try {
@@ -944,9 +972,30 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       }
       return result;
     } catch (error) {
-      return reply.code(400).send({ message: errorMessage(error, '重建目录快照失败') });
+      return reply.code(400).send({ message: errorMessage(error, '同步云盘目录失败') });
     } finally {
       rebuilding = false;
+    }
+  });
+
+  app.post<{ Params: { sourceId: string } }>('/api/snapshot/rebuild/:sourceId', async (req, reply) => {
+    const sourceId = stringParam(req.params.sourceId);
+    if (!sourceId) return reply.code(400).send({ message: '缺少有效的数据源 ID' });
+    if (rebuilding || rebuildingSources.has(sourceId)) {
+      return reply.code(409).send({ message: '该云盘正在同步中，请稍候' });
+    }
+    rebuildingSources.add(sourceId);
+    try {
+      const result = await rebuildSingleSourceSnapshot(stateDbPath, metaDbPath, hub, sourceId);
+      if (ctx.watcher) {
+        const settings = withStateDb(stateDbPath, loadSettings, true);
+        await ctx.watcher.restart(settings);
+      }
+      return result;
+    } catch (error) {
+      return reply.code(400).send({ message: errorMessage(error, '同步该云盘失败') });
+    } finally {
+      rebuildingSources.delete(sourceId);
     }
   });
 

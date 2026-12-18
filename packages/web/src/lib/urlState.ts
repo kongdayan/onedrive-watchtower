@@ -46,6 +46,7 @@ export function encodeReadablePath(rawPath: string): string {
 export interface ParsedAppUrl {
   view: View | null;
   path: string;
+  finderTag: string;
   smartMode: 'recent' | 'large' | null;
   diff: string;
   diffTab: 'diff' | 'preview';
@@ -72,6 +73,8 @@ export function parseAppUrl(loc: { pathname: string; search: string }): ParsedAp
   const path = normalizeDrivePath(params.get('path') ?? '');
   const rawMode = params.get('mode');
   const smartMode = rawMode === 'recent' || rawMode === 'large' ? rawMode : null;
+  const tagParam = (params.get('tag') ?? '').trim();
+  const finderTag = view === 'finder' ? tagParam : '';
 
   if (!view && (path || smartMode)) {
     view = 'finder';
@@ -93,19 +96,19 @@ export function parseAppUrl(loc: { pathname: string; search: string }): ParsedAp
   const watchedParam = params.get('watched');
   const updatesFilters: ParsedAppUrl['updatesFilters'] = {};
   if (watchedParam === '1' || watchedParam === 'true') updatesFilters.watchedOnly = true;
-  const tag = (params.get('tag') ?? '').trim();
-  if (tag) updatesFilters.tag = tag;
+  if (tagParam && view !== 'finder') updatesFilters.tag = tagParam;
   const modifiedBy = (params.get('by') ?? '').trim();
   if (modifiedBy) updatesFilters.modifiedBy = modifiedBy;
   const action = (params.get('action') ?? '').trim();
   if (action) updatesFilters.action = action;
 
-  return { view, path, smartMode, diff, diffTab, meetingId, updatesFilters };
+  return { view, path, finderTag, smartMode, diff, diffTab, meetingId, updatesFilters };
 }
 
 export interface UrlSyncSnapshot {
   view: View;
   finderPath?: string;
+  finderTag?: string | null;
   smartMode?: 'search' | 'recent' | 'large' | null;
   diffId?: number | null;
   diffPath?: string | null;
@@ -127,6 +130,9 @@ export function buildAppUrl(snapshot: UrlSyncSnapshot): string {
   if (snapshot.view === 'finder') {
     if (snapshot.smartMode === 'recent' || snapshot.smartMode === 'large') {
       parts.push(`mode=${snapshot.smartMode}`);
+    } else if (snapshot.finderTag) {
+      parts.push(`tag=${encodeURIComponent(snapshot.finderTag)}`);
+      if (finderPath) parts.push(`path=${encodeReadablePath(finderPath)}`);
     } else if (finderPath) {
       parts.push(`path=${encodeReadablePath(finderPath)}`);
     }

@@ -24,6 +24,7 @@ import {
 import type {
   AppSettings,
   DriveSourceConfig,
+  DriveSourceSyncStatus,
   DiscoveredDriveSource,
   SharePointAuthConfig,
   TeamsConfig,
@@ -35,6 +36,7 @@ import {
   updateSettings,
   discoverSources,
   rebuildSnapshot,
+  rebuildSourceSnapshot,
 } from '@/store/settingsSlice';
 import { scanTeamsMeetings } from '@/store/teamsSlice';
 import { fetchRoots, toast } from '@/store/appSlice';
@@ -45,7 +47,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Textarea } from '@/components/ui/input';
-import { cn, formatCount } from '@/lib/utils';
+import { cn, formatBytes, formatCount, formatTimeShort } from '@/lib/utils';
 
 const adapters: [DriveSourceConfig['adapter'], string][] = [
   ['macos-onedrive-dbfs', 'macOS OneDrive DBFS'],
@@ -91,6 +93,7 @@ function Field({
   value,
   onChange,
   type = 'text',
+  secret = false,
   placeholder,
   required = false,
 }: {
@@ -98,6 +101,7 @@ function Field({
   value: string;
   onChange: (s: string) => void;
   type?: string;
+  secret?: boolean;
   placeholder?: string;
   required?: boolean;
 }) {
@@ -105,10 +109,16 @@ function Field({
     <label className="block min-w-0 space-y-1.5 text-xs">
       {label}
       <Input
-        className="mt-1.5"
-        type={type}
+        className={cn('mt-1.5', secret && 'secret-mask font-mono')}
+        type={secret ? 'text' : type}
         placeholder={placeholder}
-        autoComplete={type === 'password' ? 'new-password' : 'off'}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        data-lpignore="true"
+        data-1p-ignore="true"
+        data-bwignore="true"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         required={required}
@@ -407,17 +417,51 @@ function RootFolderPicker({
 
 function Source({
   source,
+  status,
+  syncing,
+  lastRun,
+  globalBusy,
   patch,
   remove,
   openPicker,
+  onSync,
 }: {
   source: DriveSourceConfig;
+  status?: DriveSourceSyncStatus;
+  syncing: boolean;
+  lastRun?: { duration_ms: number; source_nodes: number; synced_at: number };
+  globalBusy: boolean;
   patch: (v: Partial<DriveSourceConfig>) => void;
   remove: () => void;
   openPicker: (target: PickerTarget) => void;
+  onSync: () => void;
 }) {
   const showDbfs = source.adapter === 'macos-onedrive-dbfs';
   const showSyncDb = source.adapter === 'macos-onedrive-dbfs' || source.adapter === 'sync-engine-only';
+  const lastSyncedAt = lastRun?.synced_at ?? status?.last_synced_at ?? null;
+  const indexedNodes = lastRun?.source_nodes ?? status?.indexed_nodes ?? 0;
+
+  let statusVariant: 'success' | 'warning' | 'destructive' | 'secondary' = 'secondary';
+  let statusLabel = '已停用';
+  if (syncing) {
+    statusVariant = 'warning';
+    statusLabel = '正在同步…';
+  } else if (!source.enabled) {
+    statusVariant = 'secondary';
+    statusLabel = '已停用';
+  } else if (status?.last_error) {
+    statusVariant = 'destructive';
+    statusLabel = '同步异常';
+  } else if (status?.online && indexedNodes > 0) {
+    statusVariant = 'success';
+    statusLabel = '实时同步中';
+  } else if (indexedNodes > 0) {
+    statusVariant = 'secondary';
+    statusLabel = '已收录 · 待连接';
+  } else {
+    statusVariant = 'warning';
+    statusLabel = '尚未同步';
+  }
 
   return (
     <Card className="space-y-4 p-5">
@@ -481,7 +525,8 @@ function Source({
               openPicker({
                 mode: 'file',
                 title: '选择 OneDrive dbfs.db 文件',
-                description: '通常位于 ~/Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite/.Dbfs.*.noindex/dbfs.db',
+                description:
+                  '通常位于 ~/Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite/.Dbfs.*.noindex/dbfs.db',
                 initialPath: source.dbfsPath,
                 exts: ['.db', '.sqlite'],
                 onSelect: (dbfsPath) => patch({ dbfsPath }),
@@ -503,7 +548,8 @@ function Source({
               openPicker({
                 mode: 'file',
                 title: '选择 SyncEngineDatabase.db 文件',
-                description: 'macOS 位于 ~/Library/Application Support/OneDrive/settings/；Windows 位于 %LOCALAPPDATA%/Microsoft/OneDrive/settings/',
+                description:
+                  'macOS 位于 ~/Library/Application Support/OneDrive/settings/；Windows 位于 %LOCALAPPDATA%/Microsoft/OneDrive/settings/',
                 initialPath: source.syncDbPath,
                 exts: ['.db', '.sqlite'],
                 onSelect: (syncDbPath) => patch({ syncDbPath }),
@@ -517,16 +563,58 @@ function Source({
         selected={source.includeRootFolders ?? []}
         onChange={(includeRootFolders) => patch({ includeRootFolders })}
       />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3.5 text-xs">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Badge variant={statusVariant} title={status?.last_error || undefined}>
+            <span className="size-1.5 rounded-full bg-current" />
+            {statusLabel}
+          </Badge>
+          <span className="text-muted-foreground">
+            {lastSyncedAt ? `最近同步：${formatTimeShort(lastSyncedAt)}` : '尚未同步'}
+          </span>
+          {indexedNodes > 0 && (
+            <span className="text-muted-foreground">
+              · 已收录 {formatCount(indexedNodes)} 项
+              {status?.scope_count ? `（${status.scope_count} 个顶层目录` : ''}
+              {status?.total_size ? ` · ${formatBytes(status.total_size)}` : ''}
+              {status?.scope_count ? '）' : ''}
+            </span>
+          )}
+          {lastRun && (
+            <span className="text-emerald-600 dark:text-emerald-400">
+              · 本次耗时 {lastRun.duration_ms} ms
+            </span>
+          )}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!source.enabled || syncing || globalBusy}
+          onClick={onSync}
+          title={source.enabled ? '仅同步此云盘的目录结构，不影响其他云盘' : '请先启用此数据源'}
+        >
+          <RefreshCw className={cn('size-3.5', syncing && 'animate-spin')} />
+          {syncing ? '同步中…' : '同步此云盘'}
+        </Button>
+      </div>
     </Card>
   );
 }
 
 export function SettingsView() {
   const d = useAppDispatch();
-  const { settings, discovered, discovering, rebuilding, saving, result } = useAppSelector(
-    (s) => s.settings,
-  );
-  const { scopes, perf, watcher, sseConnected } = useAppSelector((s) => s.app);
+  const {
+    settings,
+    discovered,
+    discovering,
+    rebuilding,
+    rebuildingSourceIds,
+    saving,
+    result,
+    sourceResults,
+  } = useAppSelector((s) => s.settings);
+  const { scopes, perf, watcher, sseConnected, sourceStatuses } = useAppSelector((s) => s.app);
   const { data: teamsData, scanning: teamsScanning } = useAppSelector((s) => s.teams);
   const [draft, set] = useState<AppSettings>();
   const [spTesting, setSpTesting] = useState(false);
@@ -624,37 +712,88 @@ export function SettingsView() {
       d(toast('未探测到云盘，可手动添加数据源'));
   }
 
-  async function rebuild() {
+  async function handleSave(targetConfig = config) {
+    if (!targetConfig) return false;
+    for (const s of targetConfig.driveSources) {
+      if (!s.label.trim()) {
+        d(toast('请填写数据源名称'));
+        return false;
+      }
+      if (s.enabled) {
+        if (s.adapter === 'macos-onedrive-dbfs' && !s.dbfsPath?.trim()) {
+          d(toast(`数据源「${s.label}」缺少 dbfs.db 路径`));
+          return false;
+        }
+        if (s.adapter === 'sync-engine-only' && !s.syncDbPath?.trim()) {
+          d(toast(`数据源「${s.label}」缺少 SyncEngineDatabase.db 路径`));
+          return false;
+        }
+        if (s.adapter === 'generic-filesystem' && !s.mountRootPath?.trim()) {
+          d(toast(`数据源「${s.label}」缺少本地根目录路径`));
+          return false;
+        }
+      }
+    }
+    const r = await d(updateSettings(targetConfig));
+    if (updateSettings.fulfilled.match(r)) {
+      set(undefined);
+      d(fetchRoots());
+      d(toast('配置已保存'));
+      return true;
+    }
+    return false;
+  }
+
+  async function rebuildAll() {
+    if (draft) {
+      const ok = await handleSave(config);
+      if (!ok) return;
+    }
     const r = await d(rebuildSnapshot());
     if (rebuildSnapshot.fulfilled.match(r)) {
       d(fetchRoots());
       d(resetFinder());
+      d(toast(`全部云盘同步完成：共 ${formatCount(r.payload.total_nodes)} 项 · ${r.payload.duration_ms} ms`));
     }
   }
 
+  async function syncSingleSource(source: DriveSourceConfig) {
+    if (draft) {
+      const ok = await handleSave(config);
+      if (!ok) return;
+    }
+    const r = await d(rebuildSourceSnapshot(source.id));
+    if (rebuildSourceSnapshot.fulfilled.match(r)) {
+      d(fetchRoots());
+      d(resetFinder());
+      d(
+        toast(
+          `${source.label} 同步完成：收录 ${formatCount(r.payload.source_nodes)} 项 · ${r.payload.duration_ms} ms`,
+        ),
+      );
+    }
+  }
+
+  const statusBySourceId = new Map(sourceStatuses.map((s) => [s.source_id, s]));
+  const anySourceSyncing = rebuildingSourceIds.length > 0;
+
   return (
     <>
-    <form
-      className="page relative max-w-5xl pb-10 pt-0 xl:pt-0"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const r = await d(updateSettings(config));
-        if (updateSettings.fulfilled.match(r)) {
-          set(undefined);
-          d(toast('配置已保存'));
-        }
-      }}
-    >
+    <div className="page relative max-w-5xl pb-10 pt-0 xl:pt-0">
       <div className="heading sticky top-0 z-10 border-b bg-background py-4">
         <h2>数据源与系统配置</h2>
         <div className="line">
           {draft && <span className="sub">有未保存的更改</span>}
-          <Button disabled={saving || rebuilding}>
+          <Button
+            type="button"
+            disabled={saving || rebuilding || anySourceSyncing}
+            onClick={() => void handleSave()}
+          >
             {saving ? <LoaderCircle className="animate-spin" /> : <Save />}保存配置
           </Button>
         </div>
       </div>
-      <fieldset disabled={saving || rebuilding} className="min-w-0 space-y-4">
+      <div className={cn('min-w-0 space-y-4', (saving || rebuilding) && 'pointer-events-none opacity-75')}>
         <div className="heading">
           <h3>OneDrive 与云盘路径</h3>
           <div className="line">
@@ -667,6 +806,17 @@ export function SettingsView() {
             >
               {discovering ? <LoaderCircle className="animate-spin" /> : <ScanSearch />}
               自动探测本机云盘数据库
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={rebuilding || anySourceSyncing || !driveSources.some((s) => s.enabled)}
+              onClick={() => void rebuildAll()}
+              title="按已启用配置重新全量同步所有云盘"
+            >
+              <RefreshCw className={cn('size-3.5', rebuilding && 'animate-spin')} />
+              全部重新同步
             </Button>
             <Button
               type="button"
@@ -691,6 +841,12 @@ export function SettingsView() {
             </Button>
           </div>
         </div>
+        {result && (
+          <p className="sub">
+            上次全量同步：{formatCount(result.total_nodes)} 项 · {result.scopes.length} 个顶层目录 ·{' '}
+            {result.duration_ms} ms
+          </p>
+        )}
         {discovered.map((s) => (
           <Card key={s.id} className="flex items-center justify-between gap-4 p-4">
             <div className="min-w-0 space-y-1 break-all">
@@ -719,36 +875,18 @@ export function SettingsView() {
           <Source
             key={s.id}
             source={s}
+            status={statusBySourceId.get(s.id)}
+            syncing={rebuilding || rebuildingSourceIds.includes(s.id)}
+            lastRun={sourceResults[s.id]}
+            globalBusy={saving || rebuilding}
             patch={(v) =>
               patch({ driveSources: driveSources.map((c) => (c.id === s.id ? { ...s, ...v } : c)) })
             }
             remove={() => patch({ driveSources: driveSources.filter((c) => c.id !== s.id) })}
             openPicker={setPickerTarget}
+            onSync={() => void syncSingleSource(s)}
           />
         ))}
-        <div className="line">
-          <Button
-            type="button"
-            disabled={!!draft || rebuilding}
-            variant="outline"
-            onClick={rebuild}
-          >
-            <RefreshCw className={rebuilding ? 'animate-spin' : ''} />
-            重新扫描云盘目录
-          </Button>
-          <span className="sub">
-            {draft
-              ? '请先保存配置'
-              : result
-                ? formatCount(result.total_nodes) +
-                  ' 个节点 · ' +
-                  result.scopes.length +
-                  ' 个范围 · ' +
-                  result.duration_ms +
-                  ' ms'
-                : '使用已保存的数据源配置'}
-          </span>
-        </div>
 
         <Card className="space-y-4 p-5">
           <h3>分析与内容 Diff</h3>
@@ -884,8 +1022,15 @@ export function SettingsView() {
               />
             ) : (
               <Input
-                type="password"
-                className="font-mono text-xs"
+                type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                className="secret-mask font-mono text-xs"
                 placeholder={
                   sharepoint.authMode === 'bearer'
                     ? '粘贴 Bearer Access Token...'
@@ -983,7 +1128,8 @@ export function SettingsView() {
                 placeholder={f.placeholder}
                 value={llm[f.key]}
                 required={llm.enabled && f.key !== 'apiKey'}
-                type={f.type}
+                type={f.type === 'password' ? 'text' : f.type}
+                secret={f.type === 'password'}
                 onChange={(v) => patch({ llm: { ...llm, [f.key]: v } })}
               />
             ))}
@@ -1052,7 +1198,7 @@ export function SettingsView() {
           </div>
           <Field
             label="Webhook URL"
-            type="password"
+            secret
             placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
             value={webhook.url}
             required={webhook.enabled}
@@ -1124,8 +1270,8 @@ export function SettingsView() {
             <TestPush label="测试通知" />
           </div>
         </Card>
-      </fieldset>
-    </form>
+      </div>
+    </div>
     {pickerTarget && (
       <PathPickerDialog
         open

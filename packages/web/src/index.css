@@ -93,6 +93,10 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.secret-mask {
+  -webkit-text-security: disc;
+}
+
 @layer base {
   button {
     cursor: pointer;

@@ -4,6 +4,7 @@ import {
   PRIMARY_ACTION_ORDER,
   UNTAGGED_LABEL,
   type ChildrenResponse,
+  type DriveSourceSyncStatus,
   type ItemDetailResponse,
   type MatchedWatch,
   type PrimaryAction,
@@ -18,6 +19,7 @@ import {
   type WatcherStatus,
 } from '@watchtower/shared';
 import { count, now, one, rows } from './database.js';
+import { loadSettings } from '../services/settings.js';
 import { offlineStatus } from '../services/sse-hub.js';
 
 const CANONICAL_ACTIONS = new Set<string>(PRIMARY_ACTION_ORDER);
@@ -43,19 +45,95 @@ END`;
 export function unreadWatched(db: Db) {
   return count(db, 'SELECT count(*) n FROM update_events WHERE is_watched=1 AND is_read=0');
 }
+function inferSourceId(scopeKey: string, meta: Record<string, string>): string {
+  const mapped = meta['source:' + scopeKey];
+  if (mapped) return mapped;
+  if (scopeKey === 'ai_hub' || scopeKey === 'sj_ai_studio') return 'Business1';
+  const colon = scopeKey.indexOf(':');
+  if (colon > 0) return scopeKey.slice(0, colon);
+  return 'default';
+}
+
 export function getScopesAndMeta(meta: Db, state: Db): Omit<RootsResponse, 'watcher' | 'perf'> {
+  const metaMap = Object.fromEntries(
+    rows<{ key: string; value: string }>(meta, 'SELECT * FROM meta_info').map((r) => [
+      r.key,
+      r.value,
+    ]),
+  );
+  let labelBySource = new Map<string, string>();
+  try {
+    const settings = loadSettings(state);
+    labelBySource = new Map(settings.driveSources.map((s) => [s.id, s.label]));
+  } catch {
+    /* Optional fallback when settings table is empty. */
+  }
+  const scopes = rows<ScopeSummary>(meta, 'SELECT * FROM scopes ORDER BY display_name COLLATE NOCASE').map(
+    (s) => {
+      const source_id = inferSourceId(s.scope_key, metaMap);
+      const source_label =
+        labelBySource.get(source_id) ??
+        metaMap['source_label:' + source_id] ??
+        (source_id === 'default' ? '云盘目录' : source_id);
+      return { ...s, source_id, source_label };
+    },
+  );
   return {
-    scopes: rows<ScopeSummary>(meta, 'SELECT * FROM scopes ORDER BY display_name COLLATE NOCASE'),
-    meta: Object.fromEntries(
-      rows<{ key: string; value: string }>(meta, 'SELECT * FROM meta_info').map((r) => [
-        r.key,
-        r.value,
-      ]),
-    ),
+    scopes,
+    meta: metaMap,
     watch_count: count(state, 'SELECT count(*) n FROM watchlist'),
     unread_watched: unreadWatched(state),
     total_updates: count(state, 'SELECT count(*) n FROM update_events'),
   };
+}
+
+export function getDriveSourceStatuses(
+  meta: Db,
+  state: Db,
+  watcherStatus?: WatcherStatus,
+): DriveSourceSyncStatus[] {
+  const { scopes, meta: metaMap } = getScopesAndMeta(meta, state);
+  const settings = loadSettings(state);
+  const generatedAt = Number(metaMap.generated_at) || null;
+
+  const bySource = new Map<string, ScopeSummary[]>();
+  for (const s of scopes) {
+    const sid = s.source_id ?? 'default';
+    const arr = bySource.get(sid) ?? [];
+    arr.push(s);
+    bySource.set(sid, arr);
+  }
+
+  return settings.driveSources.map((src) => {
+    const owned = bySource.get(src.id) ?? [];
+    const savedSynced = Number(metaMap['synced_at:' + src.id]);
+    const savedNodes = Number(metaMap['nodes:' + src.id]);
+    const scopeFiles = owned.reduce((n, s) => n + s.total_files, 0);
+    const scopeFolders = owned.reduce((n, s) => n + s.total_folders + 1, 0);
+    const scopeSize = owned.reduce((n, s) => n + s.total_size, 0);
+    const runtime = watcherStatus?.sources?.[src.id];
+    const hasData = owned.length > 0 || (Number.isFinite(savedNodes) && savedNodes > 0);
+    const lastSynced =
+      Number.isFinite(savedSynced) && savedSynced > 0
+        ? savedSynced
+        : hasData
+          ? generatedAt
+          : null;
+
+    return {
+      source_id: src.id,
+      label: src.label,
+      enabled: src.enabled,
+      online: Boolean(src.enabled && runtime?.online),
+      last_synced_at: lastSynced,
+      indexed_nodes:
+        Number.isFinite(savedNodes) && savedNodes > 0 ? savedNodes : hasData ? scopeFiles + scopeFolders : 0,
+      scope_count: owned.length,
+      total_files: scopeFiles,
+      total_size: scopeSize,
+      ...(runtime?.last_error ? { last_error: runtime.last_error } : {}),
+    };
+  });
 }
 export function normalizeTags(raw: unknown): string[] {
   const tags = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,，;；\n]/) : [];
@@ -123,6 +201,8 @@ function paths(meta: Db, items: TreeItem[]) {
 }
 interface ChildrenOptions {
   parentId: number;
+  sourceId?: string;
+  tag?: string;
   sort?: string;
   order?: string;
   filter?: string;
@@ -132,15 +212,63 @@ interface ChildrenOptions {
 export function queryChildren(
   meta: Db,
   state: Db,
-  { parentId, sort, order, filter, offset = 0, limit = 100 }: ChildrenOptions,
+  { parentId, sourceId, tag, sort, order, filter, offset = 0, limit = 100 }: ChildrenOptions,
 ): ChildrenResponse {
   const column =
     sort && ['size', 'mtime', 'ctime', 'last_change', 'ext', 'modified_by'].includes(sort)
       ? sort
       : 'name COLLATE NOCASE';
   const dir = order?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+
+  // Virtual macOS-style Tag Drive: list all watched folders/files carrying the specified Tag
+  if (tag) {
+    const list = watches(state);
+    const matchedIds = list
+      .filter((w) => (tag === UNTAGGED_LABEL ? w.tags.length === 0 : w.tags.includes(tag)))
+      .map((w) => w.item_id);
+    if (!matchedIds.length) {
+      return { parent_id: -1, total: 0, offset, has_more: false, items: [] };
+    }
+    let where = 'id IN (SELECT value FROM json_each(?))';
+    const args: SQLInputValue[] = [JSON.stringify(matchedIds)];
+    if (filter === 'cloud' || filter === 'cloud_only') where += ' AND is_folder=0 AND materialized=0';
+    else if (filter === 'local' || filter === 'downloaded')
+      where += ' AND is_folder=0 AND materialized=1';
+    const total = count(meta, 'SELECT count(*) n FROM items WHERE ' + where, ...args);
+    const items = rows<TreeItem>(
+      meta,
+      `SELECT * FROM items WHERE ${where} ORDER BY is_folder DESC,${column} ${dir},id LIMIT ? OFFSET ?`,
+      ...args,
+      limit,
+      offset,
+    );
+    attach(items, list);
+    return {
+      parent_id: -1,
+      total,
+      offset,
+      has_more: offset + items.length < total,
+      items: paths(meta, items),
+    };
+  }
+
   let where = 'parent_id=?';
   const args: SQLInputValue[] = [parentId];
+  if (parentId === 0 && sourceId) {
+    const metaMap = Object.fromEntries(
+      rows<{ key: string; value: string }>(meta, "SELECT key,value FROM meta_info WHERE key LIKE 'source:%'").map(
+        (r) => [r.key, r.value],
+      ),
+    );
+    const ownedScopes = rows<{ scope_key: string }>(meta, 'SELECT scope_key FROM scopes')
+      .map((r) => r.scope_key)
+      .filter((sk) => inferSourceId(sk, metaMap) === sourceId);
+    if (!ownedScopes.length) {
+      return { parent_id: 0, total: 0, offset, has_more: false, items: [] };
+    }
+    where += ' AND scope_key IN (SELECT value FROM json_each(?))';
+    args.push(JSON.stringify(ownedScopes));
+  }
   switch (filter) {
     case 'files':
     case 'file':

@@ -123,6 +123,21 @@ export interface ScopeSummary {
   cloud_only_files: number;
   downloaded_files: number;
   latest_mtime: number;
+  source_id?: string;
+  source_label?: string;
+}
+
+export interface DriveSourceSyncStatus {
+  source_id: string;
+  label: string;
+  enabled: boolean;
+  online: boolean;
+  last_synced_at: number | null;
+  indexed_nodes: number;
+  scope_count: number;
+  total_files: number;
+  total_size: number;
+  last_error?: string;
 }
 
 export interface WatchRef {
@@ -240,6 +255,7 @@ export interface WatcherStatus {
   mode: string | null;
   sse_clients: number;
   active_adapters?: string[];
+  sources?: Record<string, { online: boolean; last_poll_at: number; last_error?: string }>;
 }
 
 export interface PerfMetrics {
@@ -271,6 +287,7 @@ export interface RootsResponse {
   total_updates: number;
   watcher: WatcherStatus;
   perf: PerfMetrics;
+  source_statuses?: DriveSourceSyncStatus[];
 }
 
 export interface ChildrenResponse {

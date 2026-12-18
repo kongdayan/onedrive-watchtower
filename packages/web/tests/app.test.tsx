@@ -73,6 +73,15 @@ const responses: Record<string, unknown> = {
     shortcuts: [{ label: '主目录 (~)', path: '/data' }],
     can_native_pick: false,
   },
+  '/api/snapshot/rebuild/one': {
+    ok: true,
+    source_id: 'one',
+    duration_ms: 42,
+    source_nodes: 12,
+    synced_at: 1796371400,
+    total_nodes: 12,
+    scopes: [scope],
+  },
   '/api/search': {
     items: [file],
     truncated: false,
@@ -422,6 +431,9 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(document.querySelector('[role=dialog]')?.textContent).toContain('键盘快捷键指南');
     await click('[role=dialog] button', '关闭');
     await click('nav button', '数据源与配置');
+    // Settings must never use <form> or type="password" so Chrome won't prompt to save passwords
+    expect(document.querySelector('form')).toBeNull();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
     await click('main button', '测试通知');
     expect(bodies.get('/api/updates/push')).toMatchObject({
       source: 'simulate',
@@ -434,8 +446,9 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
       await new Promise((r) => setTimeout(r, 180));
     });
     await click('main button', 'Alpha Docs');
-    await click('main button', '保存配置');
+    await click('main button', '同步此云盘');
     expect(requests).toContain('PUT /api/settings');
+    expect(requests).toContain('POST /api/snapshot/rebuild/one');
     expect(bodies.get('/api/settings')).toMatchObject({
       driveSources: [
         {
@@ -446,6 +459,11 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
         },
       ],
     });
+    // Left sidebar macOS-style Tag Drive quick-switch
+    await click('nav button', '设计');
+    expect(store.getState().app.activeView).toBe('finder');
+    expect(store.getState().finder.activeTag).toBe('设计');
+    expect(window.location.search).toContain('tag=' + encodeURIComponent('设计'));
   } finally {
     await act(async () => root.unmount());
     el.remove();

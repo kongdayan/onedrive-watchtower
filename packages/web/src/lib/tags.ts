@@ -60,3 +60,25 @@ export function collectTagSuggestions(items: Array<{ tags: string[] }>): TagSugg
     (a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'),
   );
 }
+
+const TAG_DOT_COLORS = [
+  'bg-blue-500',
+  'bg-emerald-500',
+  'bg-amber-500',
+  'bg-violet-500',
+  'bg-rose-500',
+  'bg-cyan-500',
+  'bg-orange-500',
+  'bg-indigo-500',
+] as const;
+
+/**
+ * Deterministic macOS Finder-style colored dot class for any Tag name.
+ */
+export function getTagDotColor(tag: string): string {
+  let hash = 0;
+  for (let i = 0; i < tag.length; i += 1) {
+    hash = (hash * 31 + tag.charCodeAt(i)) >>> 0;
+  }
+  return TAG_DOT_COLORS[hash % TAG_DOT_COLORS.length] ?? TAG_DOT_COLORS[0];
+}
