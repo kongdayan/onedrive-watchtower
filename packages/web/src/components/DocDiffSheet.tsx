@@ -20,6 +20,7 @@ import { Dialog, DialogTitle, DialogContent, DialogDescription } from './ui/dial
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { SplitDiffViewer } from './SplitDiffViewer';
+import { SpreadsheetDiffViewer } from './SpreadsheetDiffViewer';
 import { DocumentPreviewPane } from './DocumentPreviewPane';
 import { VersionHistoryRail } from './VersionHistoryRail';
 
@@ -48,6 +49,7 @@ function Content({
     initialTab === 'preview' ? 'preview' : 'diff',
   );
   const [showRail, setShowRail] = useState(true);
+  const [preferTextDiff, setPreferTextDiff] = useState(false);
   const [error, setError] = useState('');
   const [busyMode, setBusyMode] = useState<null | 'preview' | 'analyze'>(null);
   const settings = useAppSelector((s) => s.settings.settings);
@@ -124,9 +126,11 @@ function Content({
           setSelectedBaseId(r.result.available_versions[1]?.id ?? '');
         }
         if (r.supported && r.sharepoint_ready) {
+          const isSheetFile = ['xlsx', 'xlsm', 'csv'].includes((r.item?.ext ?? '').toLowerCase());
           const hasFreshCloudCache =
             r.result?.source === 'sharepoint' &&
             Boolean(r.result.new_text) &&
+            (!isSheetFile || !r.result.has_previous_snapshot || Boolean(r.result.sheet_diffs?.length)) &&
             (!r.item?.mtime || r.result.analyzed_at >= r.item.mtime);
           if (!hasFreshCloudCache) {
             void runAnalyze({ mode: 'sharepoint' });
@@ -179,6 +183,7 @@ function Content({
         rightMeta: previewResult.modified_by,
         leftVersionLabel: undefined as string | undefined,
         rightVersionLabel: undefined as string | undefined,
+        sheetDiffs: undefined,
         analyzedAt: previewResult.previewed_at,
         previousAnalyzedAt: previewResult.previous_analyzed_at,
       }
@@ -195,6 +200,7 @@ function Content({
           rightMeta: diffResult.modified_by,
           leftVersionLabel: diffResult.left_version_label,
           rightVersionLabel: diffResult.right_version_label,
+          sheetDiffs: diffResult.sheet_diffs,
           analyzedAt: diffResult.analyzed_at,
           previousAnalyzedAt: diffResult.previous_analyzed_at,
         }
@@ -211,6 +217,7 @@ function Content({
             rightMeta: previewResult.modified_by,
             leftVersionLabel: undefined as string | undefined,
             rightVersionLabel: undefined as string | undefined,
+            sheetDiffs: undefined,
             analyzedAt: previewResult.previewed_at,
             previousAnalyzedAt: null,
           }
@@ -405,23 +412,48 @@ function Content({
                 </p>
               </div>
             ) : activeDiff ? (
-              <SplitDiffViewer
-                fileName={displayName}
-                hasPreviousSnapshot={activeDiff.hasPreviousSnapshot}
-                addedLines={activeDiff.addedLines}
-                removedLines={activeDiff.removedLines}
-                splitRows={activeDiff.splitRows}
-                unifiedLines={activeDiff.unifiedLines}
-                oldText={activeDiff.oldText}
-                newText={activeDiff.newText}
-                leftMeta={activeDiff.leftMeta}
-                rightMeta={activeDiff.rightMeta}
-                leftVersionLabel={activeDiff.leftVersionLabel}
-                rightVersionLabel={activeDiff.rightVersionLabel}
-                analyzedAt={activeDiff.analyzedAt}
-                previousAnalyzedAt={activeDiff.previousAnalyzedAt}
-                onConfigureSharePoint={meta?.sharepoint_ready ? undefined : goConfigureSharePoint}
-              />
+              activeDiff.sheetDiffs?.length && !preferTextDiff ? (
+                <SpreadsheetDiffViewer
+                  key={`${selectedBaseId}-${selectedTargetId}-${activeDiff.analyzedAt}`}
+                  sheetDiffs={activeDiff.sheetDiffs}
+                  leftVersionLabel={activeDiff.leftVersionLabel}
+                  rightVersionLabel={activeDiff.rightVersionLabel}
+                  onSwitchToText={() => setPreferTextDiff(true)}
+                />
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  {activeDiff.sheetDiffs?.length ? (
+                    <div className="flex shrink-0 items-center justify-between border-b bg-emerald-500/8 px-3 py-1 text-xs">
+                      <span className="text-muted-foreground">当前为纯文本对照视图</span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="h-6 text-xs text-emerald-700 dark:text-emerald-300"
+                        onClick={() => setPreferTextDiff(false)}
+                      >
+                        切回 Excel 表格对照
+                      </Button>
+                    </div>
+                  ) : null}
+                  <SplitDiffViewer
+                    fileName={displayName}
+                    hasPreviousSnapshot={activeDiff.hasPreviousSnapshot}
+                    addedLines={activeDiff.addedLines}
+                    removedLines={activeDiff.removedLines}
+                    splitRows={activeDiff.splitRows}
+                    unifiedLines={activeDiff.unifiedLines}
+                    oldText={activeDiff.oldText}
+                    newText={activeDiff.newText}
+                    leftMeta={activeDiff.leftMeta}
+                    rightMeta={activeDiff.rightMeta}
+                    leftVersionLabel={activeDiff.leftVersionLabel}
+                    rightVersionLabel={activeDiff.rightVersionLabel}
+                    analyzedAt={activeDiff.analyzedAt}
+                    previousAnalyzedAt={activeDiff.previousAnalyzedAt}
+                    onConfigureSharePoint={meta?.sharepoint_ready ? undefined : goConfigureSharePoint}
+                  />
+                </div>
+              )
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
                 <Columns2 className="size-9 text-muted-foreground/50" />

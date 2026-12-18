@@ -19,6 +19,7 @@ import {
   isDiffSupported,
   evictFileToCloud,
 } from '../src/services/diff-engine.js';
+import { computeSheetDiffs } from '../src/services/sheet-diff.js';
 import {
   buildAuthHeaders,
   extractSharePointGuid,
@@ -738,5 +739,56 @@ describe('digest and delivery', () => {
     );
     expect(diff.available_versions).toHaveLength(2);
     expect(getCachedDiffResult(state, 99198)?.source).toBe('sharepoint');
+  });
+
+  it('formats Excel date styles and computes cell-level spreadsheet diffs with row alignment', async () => {
+    const makeXlsx = async (rowsXml: string) => {
+      const zip = new JSZip();
+      zip.file(
+        'xl/workbook.xml',
+        '<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Channel Plan" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      );
+      zip.file(
+        'xl/_rels/workbook.xml.rels',
+        '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+      );
+      zip.file(
+        'xl/styles.xml',
+        '<?xml version="1.0"?><styleSheet><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+      );
+      zip.file(
+        'xl/worksheets/sheet1.xml',
+        `<?xml version="1.0"?><worksheet><sheetData>${rowsXml}</sheetData></worksheet>`,
+      );
+      return zip.generateAsync({ type: 'nodebuffer' });
+    };
+
+    const v1 = await makeXlsx(
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>Channel</t></is></c><c r="B1" t="inlineStr"><is><t>Cadence</t></is></c><c r="C1" t="inlineStr"><is><t>Date</t></is></c></row>` +
+        `<row r="7"><c r="A7" t="inlineStr"><is><t>Everyday AI</t></is></c><c r="B7" t="inlineStr"><is><t>2-3/week</t></is></c><c r="C7" s="1"><v>46005</v></c></row>`,
+    );
+    const v2 = await makeXlsx(
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>Channel</t></is></c><c r="B1" t="inlineStr"><is><t>Cadence</t></is></c><c r="C1" t="inlineStr"><is><t>Date</t></is></c></row>` +
+        `<row r="2"><c r="A2" t="inlineStr"><is><t>Inserted Row</t></is></c><c r="B2" t="inlineStr"><is><t>1/week</t></is></c></row>` +
+        `<row r="8"><c r="A8" t="inlineStr"><is><t>Everyday AI</t></is></c><c r="B8" t="inlineStr"><is><t>2/week</t></is></c><c r="C8" s="1"><v>46005</v></c></row>`,
+    );
+
+    const e1 = await extractDocumentContent('xlsx', v1);
+    const e2 = await extractDocumentContent('xlsx', v2);
+    expect(e1.text).toContain('2025-12-14');
+    const diffs = computeSheetDiffs(e1.parsedSheets, e2.parsedSheets);
+    expect(diffs).toHaveLength(1);
+    expect(diffs?.[0]?.name).toBe('Channel Plan');
+    expect(diffs?.[0]?.added_rows).toBe(1);
+    expect(diffs?.[0]?.modified_rows).toBe(1);
+    expect(diffs?.[0]?.cell_changes).toContainEqual(
+      expect.objectContaining({
+        cell_ref: 'B8',
+        col_header: 'Cadence',
+        row_label: 'Everyday AI',
+        old_value: '2-3/week',
+        new_value: '2/week',
+      }),
+    );
   });
 });

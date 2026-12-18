@@ -13,10 +13,17 @@ import type {
   DocPreviewResult,
   LlmConfig,
   PreviewSheet,
+  SheetDiff,
   SplitDiffRow,
   TreeItem,
 } from '@watchtower/shared';
 import { downloadSharePointVersionBuffer, listSharePointVersions } from './sharepoint.js';
+import {
+  computeSheetDiffs,
+  parseSheetsFromText,
+  type ParsedSheet,
+  type ParsedSheetRow,
+} from './sheet-diff.js';
 
 export const SUPPORTED_DIFF_EXTENSIONS = new Set([
   'md',
@@ -41,7 +48,7 @@ export const SUPPORTED_DIFF_EXTENSIONS = new Set([
 const TEXT_LIMIT = 200_000;
 const PREVIEW_CACHE_LIMIT = 120_000;
 const MAX_PREVIEW_SHEETS = 20;
-const MAX_PREVIEW_ROWS_PER_SHEET = 200;
+const MAX_PREVIEW_ROWS_PER_SHEET = 500;
 const MAX_PREVIEW_COLS_PER_SHEET = 50;
 const extension = (ext: string) => ext.toLowerCase().replace(/^\./, '');
 
@@ -75,20 +82,79 @@ function runs(xml: string): string {
   ).join('');
 }
 
+const BUILTIN_DATE_FMTS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
+
+function isDateFormatCode(code: string): boolean {
+  const cleaned = code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '').toLowerCase();
+  return /[ymd]/.test(cleaned) && !/^[^a-z]*[0#.,%]+[^a-z]*$/.test(cleaned);
+}
+
+function formatExcelDateSerial(raw: string): string {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1 || num > 2_958_465) return raw;
+  const epochMs = Date.UTC(1899, 11, 30);
+  const dt = new Date(epochMs + Math.round(num * 86_400_000));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const datePart = `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+  const frac = num - Math.floor(num);
+  if (frac > 0.0005 && frac < 0.9995) {
+    return `${datePart} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}`;
+  }
+  return datePart;
+}
+
+async function resolveDateStyleIndices(
+  zip: JSZip,
+  xmlFn: (name: string) => Promise<string>,
+): Promise<Set<number>> {
+  const indices = new Set<number>();
+  if (!zip.file('xl/styles.xml')) return indices;
+  try {
+    const stylesXml = await xmlFn('xl/styles.xml');
+    const customDateFmts = new Set<number>();
+    for (const m of stylesXml.matchAll(/<numFmt\b([^>]+)\/?>/g)) {
+      const attrs = m[1] ?? '';
+      const id = Number(/\bnumFmtId="(\d+)"/.exec(attrs)?.[1]);
+      const code = /\bformatCode="([^"]+)"/.exec(attrs)?.[1];
+      if (Number.isFinite(id) && code && isDateFormatCode(decodeXml(code))) {
+        customDateFmts.add(id);
+      }
+    }
+    const cellXfsBlock = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(stylesXml)?.[1];
+    if (!cellXfsBlock) return indices;
+    let idx = 0;
+    for (const m of cellXfsBlock.matchAll(/<xf\b([^>]*?)(?:\/>|>[\s\S]*?<\/xf>)/g)) {
+      const attrs = m[1] ?? '';
+      const numFmtId = Number(/\bnumFmtId="(\d+)"/.exec(attrs)?.[1]);
+      if (BUILTIN_DATE_FMTS.has(numFmtId) || customDateFmts.has(numFmtId)) {
+        indices.add(idx);
+      }
+      idx++;
+    }
+  } catch {
+    /* Non-standard styles.xml falls back to raw numeric values. */
+  }
+  return indices;
+}
+
 function worksheetData(
   xml: string,
   shared: string[],
-): { text: string; rows: string[][]; totalRows: number; truncated: boolean } {
+  dateStyles: Set<number>,
+): { text: string; rows: ParsedSheetRow[]; totalRows: number; truncated: boolean } {
   const textRows: string[] = [];
-  const tableRows: string[][] = [];
+  const tableRows: ParsedSheetRow[] = [];
   let totalRows = 0;
   let truncated = false;
   let length = 0;
-  for (const row of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  for (const row of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     totalRows++;
+    const rowAttrs = row[1] ?? '';
+    const parsedRowNum = Number(/\br="(\d+)"/.exec(rowAttrs)?.[1]);
+    const rowNum = Number.isSafeInteger(parsedRowNum) && parsedRowNum > 0 ? parsedRowNum : totalRows;
     const cells: string[] = [];
     const start = length;
-    for (const cell of (row[1] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const cell of (row[2] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cell[1] ?? '';
       const data = cell[2] ?? '';
       const ref = /\br="([A-Z]{1,3})\d+"/.exec(attrs)?.[1];
@@ -97,19 +163,27 @@ function worksheetData(
         : cells.length;
       const raw = /<v\b[^>]*>([^<]*)<\/v>/.exec(data)?.[1];
       const formula = /<f\b[^>]*>([^<]*)<\/f>/.exec(data)?.[1];
-      const value =
-        raw === undefined
-          ? runs(data) || (formula ? `=${decodeXml(formula)}` : '')
-          : /\bt="s"/.test(attrs)
-            ? (shared[Number(raw)] ?? '')
-            : decodeXml(raw);
+      const cellType = /\bt="([^"]+)"/.exec(attrs)?.[1];
+      const styleIdx = Number(/\bs="(\d+)"/.exec(attrs)?.[1]);
+      let value: string;
+      if (raw === undefined) {
+        value = runs(data) || (formula ? `=${decodeXml(formula)}` : '');
+      } else if (cellType === 's') {
+        value = shared[Number(raw)] ?? '';
+      } else if (cellType === 'b') {
+        value = raw === '1' ? 'TRUE' : 'FALSE';
+      } else if (!cellType && Number.isFinite(styleIdx) && dateStyles.has(styleIdx)) {
+        value = formatExcelDateSerial(raw);
+      } else {
+        value = decodeXml(raw);
+      }
       cells[column] = value.slice(0, Math.max(0, TEXT_LIMIT - length));
       length += cells[column].length + 1;
       if (length >= TEXT_LIMIT) break;
     }
     const normalizedCells = Array.from({ length: cells.length }, (_, idx) => cells[idx] ?? '');
     if (tableRows.length < MAX_PREVIEW_ROWS_PER_SHEET) {
-      tableRows.push(normalizedCells.slice(0, MAX_PREVIEW_COLS_PER_SHEET));
+      tableRows.push({ rowNum, cells: normalizedCells.slice(0, MAX_PREVIEW_COLS_PER_SHEET) });
     } else {
       truncated = true;
     }
@@ -124,28 +198,33 @@ function worksheetData(
   return { text: textRows.join('\n'), rows: tableRows, totalRows, truncated };
 }
 
-function makePreviewSheet(
+function makeParsedSheet(
   name: string,
-  rawRows: string[][],
+  parsedRows: ParsedSheetRow[],
   totalRows: number,
   truncated: boolean,
-): PreviewSheet {
+): ParsedSheet {
   const maxCols = Math.min(
     MAX_PREVIEW_COLS_PER_SHEET,
-    rawRows.reduce((m, r) => Math.max(m, r.length), 0),
+    parsedRows.reduce((m, r) => Math.max(m, r.cells.length), 0),
   );
   const pad = (r: string[]) => Array.from({ length: maxCols }, (_, i) => r[i] ?? '');
-  const first = rawRows[0];
+  const first = parsedRows[0]?.cells;
   const hasHeader = Boolean(first && first.some((c) => c.trim().length > 0));
   const headers = hasHeader
     ? pad(first ?? [])
     : Array.from({ length: maxCols }, (_, i) => `列 ${i + 1}`);
-  const body = (hasHeader ? rawRows.slice(1) : rawRows).map(pad);
-  return { name, headers, rows: body, total_rows: totalRows, truncated };
+  const body = (hasHeader ? parsedRows.slice(1) : parsedRows).map((r) => pad(r.cells));
+  return { name, headers, rows: body, allRows: parsedRows, total_rows: totalRows, truncated };
 }
 
-function parseCsvSheet(text: string): PreviewSheet {
-  const rows: string[][] = [];
+function toPreviewSheets(parsed?: ParsedSheet[]): PreviewSheet[] | undefined {
+  if (!parsed?.length) return undefined;
+  return parsed.map(({ allRows: _allRows, ...sheet }) => sheet);
+}
+
+function parseCsvSheet(text: string): ParsedSheet {
+  const rows: ParsedSheetRow[] = [];
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
@@ -154,7 +233,7 @@ function parseCsvSheet(text: string): PreviewSheet {
   const pushRow = () => {
     totalRows++;
     if (rows.length < MAX_PREVIEW_ROWS_PER_SHEET) {
-      rows.push(row.slice(0, MAX_PREVIEW_COLS_PER_SHEET));
+      rows.push({ rowNum: totalRows, cells: row.slice(0, MAX_PREVIEW_COLS_PER_SHEET) });
     } else {
       truncated = true;
     }
@@ -190,7 +269,7 @@ function parseCsvSheet(text: string): PreviewSheet {
     row.push(field);
     pushRow();
   }
-  return makePreviewSheet('CSV 数据表', rows, totalRows, truncated);
+  return makeParsedSheet('CSV 数据表', rows, totalRows, truncated);
 }
 
 async function resolveWorkbookSheets(
@@ -230,7 +309,7 @@ async function resolveWorkbookSheets(
 async function officeContent(
   ext: string,
   buffer: Buffer,
-): Promise<{ text: string; sheets?: PreviewSheet[] }> {
+): Promise<{ text: string; parsedSheets?: ParsedSheet[] }> {
   const zip = await JSZip.loadAsync(buffer);
   // Bound the inflated XML independently of the input file size.
   let remaining = 32 * 1024 ** 2;
@@ -271,12 +350,13 @@ async function officeContent(
         )
       : [];
   const sheetNames = slides ? new Map<string, string>() : await resolveWorkbookSheets(zip, xml);
+  const dateStyles = slides ? new Set<number>() : await resolveDateStyleIndices(zip, xml);
   const pattern = slides ? /^ppt\/slides\/slide(\d+)\.xml$/ : /^xl\/worksheets\/sheet(\d+)\.xml$/;
   const parts = zip
     .file(pattern)
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   let result = '';
-  const sheets: PreviewSheet[] = [];
+  const parsedSheets: ParsedSheet[] = [];
   for (const part of parts) {
     const data = await xml(part.name);
     const num = pattern.exec(part.name)?.[1] ?? '';
@@ -289,15 +369,15 @@ async function officeContent(
       const named = sheetNames.get(part.name);
       const sheetName = named ?? `Sheet ${num}`;
       const headerLabel = named ? `Sheet: ${named}` : `Sheet ${num}`;
-      const parsed = worksheetData(data, shared);
+      const parsed = worksheetData(data, shared, dateStyles);
       result += `--- ${headerLabel} ---\n${parsed.text}\n`;
-      if (sheets.length < MAX_PREVIEW_SHEETS) {
-        sheets.push(makePreviewSheet(sheetName, parsed.rows, parsed.totalRows, parsed.truncated));
+      if (parsedSheets.length < MAX_PREVIEW_SHEETS) {
+        parsedSheets.push(makeParsedSheet(sheetName, parsed.rows, parsed.totalRows, parsed.truncated));
       }
     }
     if (result.length >= TEXT_LIMIT) break;
   }
-  return { text: result.trimEnd(), ...(sheets.length ? { sheets } : {}) };
+  return { text: result.trimEnd(), ...(parsedSheets.length ? { parsedSheets } : {}) };
 }
 
 function pdfString(token: string): string {
@@ -394,7 +474,7 @@ function pdfText(buffer: Buffer): string {
 export async function extractDocumentContent(
   ext: string,
   buffer: Buffer,
-): Promise<{ text: string; sheets?: PreviewSheet[] }> {
+): Promise<{ text: string; sheets?: PreviewSheet[]; parsedSheets?: ParsedSheet[] }> {
   ext = extension(ext);
   if (!SUPPORTED_DIFF_EXTENSIONS.has(ext)) throw new Error('暂不支持该文件格式');
   const raw = ['docx', 'xlsx', 'xlsm', 'pptx'].includes(ext)
@@ -408,8 +488,14 @@ export async function extractDocumentContent(
     .replaceAll('\0', '')
     .slice(0, TEXT_LIMIT)
     .replace(/[\uD800-\uDBFF]$/, '');
-  const sheets = raw.sheets ?? (ext === 'csv' && text.trim() ? [parseCsvSheet(text)] : undefined);
-  return { text, ...(sheets ? { sheets } : {}) };
+  const parsedSheets =
+    raw.parsedSheets ?? (ext === 'csv' && text.trim() ? [parseCsvSheet(text)] : undefined);
+  const sheets = toPreviewSheets(parsedSheets);
+  return {
+    text,
+    ...(sheets ? { sheets } : {}),
+    ...(parsedSheets ? { parsedSheets } : {}),
+  };
 }
 
 export async function extractTextFromBuffer(ext: string, buffer: Buffer): Promise<string> {
@@ -607,7 +693,30 @@ interface SummaryInput {
   diffLines: DiffLine[];
   addedLines: number;
   removedLines: number;
+  sheetDiffs?: SheetDiff[];
   llmConfig: LlmConfig;
+}
+
+function summarizeSheetDiffs(name: string, sheetDiffs: SheetDiff[]): string | null {
+  const active = sheetDiffs.filter((s) => s.status !== 'unchanged');
+  if (!active.length) return null;
+  const totalChanges = active.reduce((acc, s) => acc + s.changed_cells, 0);
+  const sample = active
+    .flatMap((s) =>
+      s.cell_changes.slice(0, 3).map((c) => {
+        const who = c.row_label ? ` ${c.row_label}` : '';
+        if (c.old_value && c.new_value) {
+          return `${c.cell_ref}(${who.trim() || c.col_header}: ${c.old_value.slice(0, 32)} → ${c.new_value.slice(0, 32)})`;
+        }
+        return c.new_value
+          ? `${c.cell_ref}(新增 ${c.new_value.slice(0, 36)})`
+          : `${c.cell_ref}(删除 ${c.old_value.slice(0, 36)})`;
+      }),
+    )
+    .slice(0, 4)
+    .join('；');
+  const sheetNames = active.map((s) => `「${s.name}」`).join('、');
+  return `《${name}》工作表 ${sheetNames} 共变动 ${totalChanges} 处${sample ? `：${sample}` : ''}。`;
 }
 
 function heuristic(input: SummaryInput): DiffStructuredSummary {
@@ -642,14 +751,19 @@ function heuristic(input: SummaryInput): DiffStructuredSummary {
     4,
   );
   const scope = input.path.split('/').filter(Boolean).at(-2);
+  const sheetSummary =
+    oldText !== null && input.sheetDiffs?.length
+      ? summarizeSheetDiffs(name, input.sheetDiffs)
+      : null;
   return {
     mode: 'heuristic',
     core_change:
-      oldText === null
+      sheetSummary ??
+      (oldText === null
         ? `首次建立《${name}》快照${added ? `，主要内容「${added}」` : '，未提取到正文'}。`
         : !addedLines && !removedLines
           ? `《${name}》正文无变化。`
-          : `《${name}》新增 ${addedLines} 行，删除 ${removedLines} 行。${highlights}`,
+          : `《${name}》新增 ${addedLines} 行，删除 ${removedLines} 行。${highlights}`),
     decisions_and_risks: risks.length
       ? [...new Set(risks)].slice(0, 3).join('；')
       : newText || removedLines
@@ -914,6 +1028,17 @@ export async function analyzeDocumentDiff({
     typeof previous?.modified_by === 'string' ? previous.modified_by : '';
   const diff = computeUnifiedDiff(oldText, newText);
   const splitRows = computeSplitDiffRows(oldText, newText);
+  const oldParsedSheets =
+    oldText !== null && extracted.parsedSheets?.length
+      ? parseSheetsFromText(oldText)
+      : undefined;
+  const sheetDiffs =
+    oldText !== null && extracted.parsedSheets?.length
+      ? computeSheetDiffs(
+          oldParsedSheets?.length ? oldParsedSheets : undefined,
+          extracted.parsedSheets,
+        )
+      : undefined;
   const summary = await generateStructuredSummary({
     name: item.name,
     path: item.path,
@@ -923,6 +1048,7 @@ export async function analyzeDocumentDiff({
     diffLines: diff.diff_lines,
     addedLines: diff.added_lines,
     removedLines: diff.removed_lines,
+    sheetDiffs,
     llmConfig: settings.llm,
   });
   const now = Math.floor(Date.now() / 1000);
@@ -941,6 +1067,7 @@ export async function analyzeDocumentDiff({
     old_text: oldText !== null ? oldText.slice(0, PREVIEW_CACHE_LIMIT) : undefined,
     new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
     ...(extracted.sheets ? { sheets: extracted.sheets } : {}),
+    ...(sheetDiffs ? { sheet_diffs: sheetDiffs } : {}),
     excerpt: newText.slice(0, 1200),
     summary,
     was_cloud_only: wasCloudOnly,
@@ -1029,6 +1156,10 @@ export async function analyzeSharePointVersionDiff({
   const newText = targetExtracted.text;
   const diff = computeUnifiedDiff(oldText, newText);
   const splitRows = computeSplitDiffRows(oldText, newText);
+  const sheetDiffs =
+    baseExtracted && (baseExtracted.parsedSheets?.length || targetExtracted.parsedSheets?.length)
+      ? computeSheetDiffs(baseExtracted.parsedSheets, targetExtracted.parsedSheets)
+      : undefined;
   const summary = await generateStructuredSummary({
     name: item.name,
     path: item.path,
@@ -1038,6 +1169,7 @@ export async function analyzeSharePointVersionDiff({
     diffLines: diff.diff_lines,
     addedLines: diff.added_lines,
     removedLines: diff.removed_lines,
+    sheetDiffs,
     llmConfig: settings.llm,
   });
 
@@ -1061,6 +1193,7 @@ export async function analyzeSharePointVersionDiff({
     old_text: oldText !== null ? oldText.slice(0, PREVIEW_CACHE_LIMIT) : undefined,
     new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
     ...(targetExtracted.sheets ? { sheets: targetExtracted.sheets } : {}),
+    ...(sheetDiffs ? { sheet_diffs: sheetDiffs } : {}),
     excerpt: newText.slice(0, 1200),
     summary,
     was_cloud_only: false,

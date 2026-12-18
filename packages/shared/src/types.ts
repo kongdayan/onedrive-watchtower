@@ -385,6 +385,44 @@ export interface PreviewSheet {
   truncated: boolean;
 }
 
+export interface SheetCellChange {
+  row: number;
+  col: number;
+  cell_ref: string;
+  col_header: string;
+  row_label: string;
+  old_value: string;
+  new_value: string;
+}
+
+export interface SheetDiffCell {
+  col: number;
+  old_value: string;
+  new_value: string;
+  changed: boolean;
+}
+
+export interface SheetDiffRow {
+  type: 'context' | 'added' | 'removed' | 'modified' | 'hunk';
+  old_row: number | null;
+  new_row: number | null;
+  cells: SheetDiffCell[];
+  hunk_label?: string;
+}
+
+export interface SheetDiff {
+  name: string;
+  status: 'modified' | 'added' | 'removed' | 'unchanged';
+  col_count: number;
+  headers: string[];
+  changed_cells: number;
+  added_rows: number;
+  removed_rows: number;
+  modified_rows: number;
+  cell_changes: SheetCellChange[];
+  rows: SheetDiffRow[];
+}
+
 export interface CloudFileVersion {
   id: string;
   version_label: string;
@@ -427,6 +465,7 @@ export interface DocDiffResult {
   old_text?: string;
   new_text?: string;
   sheets?: PreviewSheet[];
+  sheet_diffs?: SheetDiff[];
   excerpt: string;
   summary: DiffStructuredSummary;
   was_cloud_only: boolean;
