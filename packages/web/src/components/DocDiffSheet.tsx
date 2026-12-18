@@ -44,7 +44,6 @@ function Content({
   const [previewResult, setPreviewResult] = useState<DocPreviewResult | null>(null);
   const [versions, setVersions] = useState<CloudFileVersion[]>([]);
   const [versionsError, setVersionsError] = useState('');
-  const [loadingVersions, setLoadingVersions] = useState(false);
   const [baseVersionId, setBaseVersionId] = useState('');
   const [targetVersionId, setTargetVersionId] = useState('current');
   const [tab, setTab] = useState<DiffModalTab>(initialTab);
@@ -123,28 +122,33 @@ function Content({
           if (r.result.available_versions[1]) setBaseVersionId(r.result.available_versions[1].id);
           if (r.result.available_versions[0]) setTargetVersionId(r.result.available_versions[0].id);
         }
-        if (r.sharepoint_ready) {
-          setLoadingVersions(true);
-          api
-            .versions(id)
-            .then((v) => {
-              if (!current) return;
-              if (v.error) setVersionsError(v.error);
-              if (v.versions.length) {
-                setVersions(v.versions);
-                setTargetVersionId(v.versions[0]?.id ?? 'current');
-                setBaseVersionId(v.versions[1]?.id ?? '');
-              }
-            })
-            .catch((e: Error) => {
-              if (current) setVersionsError(e.message);
-            })
-            .finally(() => {
-              if (current) setLoadingVersions(false);
-            });
-        }
-        // When explicitly opened via the "预览" button and no cached full text exists yet, load preview on demand.
-        if (initialTab === 'preview' && r.supported && !r.result?.new_text) {
+
+        if (r.supported && r.sharepoint_ready) {
+          // Pure in-memory SharePoint comparison: auto-compare the latest two cloud versions immediately on open.
+          const hasFreshCloudCache =
+            r.result?.source === 'sharepoint' &&
+            Boolean(r.result.new_text) &&
+            (!r.item?.mtime || r.result.analyzed_at >= r.item.mtime);
+          if (!hasFreshCloudCache) {
+            void runAnalyze({ mode: 'sharepoint' });
+          } else if (!r.result?.available_versions?.length) {
+            api
+              .versions(id)
+              .then((v) => {
+                if (!current) return;
+                if (v.error) setVersionsError(v.error);
+                if (v.versions.length) {
+                  setVersions(v.versions);
+                  setTargetVersionId(v.versions[0]?.id ?? 'current');
+                  setBaseVersionId(v.versions[1]?.id ?? '');
+                }
+              })
+              .catch((e: Error) => {
+                if (current) setVersionsError(e.message);
+              });
+          }
+        } else if (initialTab === 'preview' && r.supported && !r.result?.new_text) {
+          // Local mode: only auto-read when user explicitly clicked "预览".
           void runPreview();
         }
       })
@@ -154,7 +158,7 @@ function Content({
     return () => {
       current = false;
     };
-  }, [id, initialTab, runPreview]);
+  }, [id, initialTab, runAnalyze, runPreview]);
 
   const item = meta?.item;
   const displayName = diffResult?.name ?? previewResult?.name ?? item?.name ?? '文档预览与左右对比';
@@ -166,7 +170,6 @@ function Content({
 
   const evictionBadge = previewResult ?? diffResult;
 
-  // Prefer live preview diff (non-destructive) if user just previewed a newer file, else cached/analyzed diff.
   const activeDiff = previewResult?.live_diff
     ? {
         hasPreviousSnapshot: true,
@@ -217,19 +220,51 @@ function Content({
           }
         : null;
 
+  const previewContent = previewResult?.content ?? diffResult?.new_text ?? diffResult?.excerpt;
+  const previewSheets = previewResult?.sheets ?? diffResult?.sheets;
+  const previewTruncated = previewResult?.truncated ?? false;
+
   const goConfigureSharePoint = () => {
     dispatch(openDiff(null));
     dispatch(setActiveView('settings'));
   };
 
-  const previewContent = previewResult?.content ?? diffResult?.new_text ?? diffResult?.excerpt;
-  const previewSheets = previewResult?.sheets ?? diffResult?.sheets;
-  const previewTruncated = previewResult?.truncated ?? false;
+  function handleSelectVersions(nextBase: string, nextTarget: string) {
+    setBaseVersionId(nextBase);
+    setTargetVersionId(nextTarget);
+    if (nextBase && nextTarget && nextBase !== nextTarget) {
+      void runAnalyze({
+        mode: 'sharepoint',
+        base_version_id: nextBase,
+        target_version_id: nextTarget,
+      });
+    }
+  }
+
+  function handleRefresh() {
+    if (meta?.sharepoint_ready) {
+      void runAnalyze(
+        baseVersionId && targetVersionId && baseVersionId !== targetVersionId
+          ? {
+              mode: 'sharepoint',
+              base_version_id: baseVersionId,
+              target_version_id: targetVersionId,
+            }
+          : { mode: 'sharepoint' },
+      );
+      return;
+    }
+    if (tab === 'preview') {
+      void runPreview();
+    } else {
+      void runAnalyze({ mode: 'local' });
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Window Header */}
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b bg-muted/25 px-5 py-3.5 pr-12">
+      {/* Compact Window Header */}
+      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b bg-muted/25 px-5 py-3 pr-12">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <FileText className="size-4 shrink-0 text-primary" />
@@ -267,51 +302,23 @@ function Content({
           <DialogDescription className="truncate text-xs text-muted-foreground">
             {displayPath
               ? `${displayPath} · ${formatBytes(displaySize)}${displayModifier ? ` · ${displayModifier}` : ''}`
-              : '优先展示本地快照缓存；仅在点击预览或分析时按需读取文件正文。'}
+              : '优先展示缓存或云端历史版本。'}
           </DialogDescription>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {meta?.supported && (
-            <>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 shrink-0 whitespace-nowrap"
-                disabled={busyMode !== null}
-                onClick={() => {
-                  setTab('preview');
-                  void runPreview();
-                }}
-              >
-                {busyMode === 'preview' ? (
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                ) : (
-                  <Eye className="size-3.5" />
-                )}
-                {previewResult ? '刷新预览' : '按需预览'}
-              </Button>
-              <Button
-                size="sm"
-                className="h-8 shrink-0 whitespace-nowrap"
-                disabled={busyMode !== null}
-                onClick={() => {
-                  setTab('diff');
-                  void runAnalyze();
-                }}
-              >
-                {busyMode === 'analyze' ? (
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="size-3.5" />
-                )}
-                {meta.sharepoint_ready
-                  ? '拉取云端上一版对比'
-                  : diffResult || meta.has_snapshot
-                    ? '重新分析对比并更新基线'
-                    : '按需读取并分析'}
-              </Button>
-            </>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {meta?.supported && (activeDiff || previewContent !== undefined) && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 shrink-0 whitespace-nowrap"
+              disabled={busyMode !== null}
+              onClick={handleRefresh}
+              title="重新拉取最新版本并刷新"
+            >
+              <RefreshCw className={cn('size-3.5', busyMode !== null && 'animate-spin')} />
+              刷新
+            </Button>
           )}
           <Button
             size="sm"
@@ -330,22 +337,40 @@ function Content({
         {!meta && !error && (
           <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
             <LoaderCircle className="size-5 animate-spin" />
-            正在读取文件元数据与缓存...
+            正在读取文件元数据...
           </div>
         )}
 
         {error && (
           <div
             role="alert"
-            className="shrink-0 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300"
           >
-            {error}
+            <span>{error}</span>
+            {meta?.sharepoint_ready && (
+              <div className="flex items-center gap-2">
+                <Button size="xs" variant="outline" className="h-6" onClick={goConfigureSharePoint}>
+                  更新 SharePoint 凭证
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="h-6"
+                  disabled={busyMode !== null}
+                  onClick={() => void runAnalyze({ mode: 'local' })}
+                >
+                  改用本地文件读取
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
         {meta?.supported === false && (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">{meta.reason || '此文件暂不支持正文预览与对比'}</p>
+            <p className="font-medium text-foreground">
+              {meta.reason || '此文件暂不支持正文预览与对比'}
+            </p>
             <p className="text-xs">
               支持格式：Word (.docx)、Excel (.xlsx/.xlsm)、PPT (.pptx)、PDF、Markdown、CSV、JSON、YAML 及常见代码/文本文件（≤{' '}
               {settings?.maxDiffFileSizeMb ?? 20} MB）。
@@ -381,26 +406,23 @@ function Content({
               </TabsList>
 
               <p className="text-[11px] text-muted-foreground">
-                {settings?.autoEvictAfterDiff
-                  ? '☁ 阅后即焚已开启：预览或对比云端文件后立即释放本地副本'
-                  : '当前配置为保留本地缓存'}
+                {meta.sharepoint_ready
+                  ? '☁ SharePoint 云端直连：自动内存对比最近两版，不触发本地下载'
+                  : settings?.autoEvictAfterDiff
+                    ? '☁ 阅后即焚已开启：本地读取云端文件后立即释放副本'
+                    : '本地对比模式'}
               </p>
             </div>
 
             {/* Tab 1: Side-by-Side Split Diff */}
             <TabsContent value="diff" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
-              {(meta.sharepoint_ready || versions.length > 0) && (
+              {(versions.length > 0 || versionsError) && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-xs">
                   <span className="flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-300 whitespace-nowrap">
                     <History className="size-3.5" />
-                    SharePoint 云端历史版本
+                    版本切换
                   </span>
-                  {loadingVersions ? (
-                    <span className="flex items-center gap-1 text-muted-foreground">
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                      正在拉取云端版本列表...
-                    </span>
-                  ) : versionsError ? (
+                  {versionsError ? (
                     <div className="flex flex-wrap items-center gap-2 text-red-600 dark:text-red-400">
                       <span>{versionsError}</span>
                       <Button
@@ -414,9 +436,13 @@ function Content({
                     </div>
                   ) : versions.length > 1 ? (
                     <>
-                      <Select value={baseVersionId} onValueChange={setBaseVersionId}>
-                        <SelectTrigger className="h-7 w-56 text-xs">
-                          <SelectValue placeholder="选择左侧旧版本" />
+                      <Select
+                        value={baseVersionId}
+                        disabled={busyMode !== null}
+                        onValueChange={(v) => handleSelectVersions(v, targetVersionId)}
+                      >
+                        <SelectTrigger className="h-7 w-60 text-xs">
+                          <SelectValue placeholder="左侧旧版本" />
                         </SelectTrigger>
                         <SelectContent>
                           {versions.map((v) => (
@@ -429,9 +455,13 @@ function Content({
                         </SelectContent>
                       </Select>
                       <span className="text-muted-foreground">→</span>
-                      <Select value={targetVersionId} onValueChange={setTargetVersionId}>
-                        <SelectTrigger className="h-7 w-56 text-xs">
-                          <SelectValue placeholder="选择右侧新版本" />
+                      <Select
+                        value={targetVersionId}
+                        disabled={busyMode !== null}
+                        onValueChange={(v) => handleSelectVersions(baseVersionId, v)}
+                      >
+                        <SelectTrigger className="h-7 w-60 text-xs">
+                          <SelectValue placeholder="右侧新版本" />
                         </SelectTrigger>
                         <SelectContent>
                           {versions.map((v) => (
@@ -443,27 +473,21 @@ function Content({
                           ))}
                         </SelectContent>
                       </Select>
-                      <Button
-                        size="xs"
-                        className="h-7 shrink-0 whitespace-nowrap"
-                        disabled={busyMode !== null || !baseVersionId || !targetVersionId}
-                        onClick={() =>
-                          void runAnalyze({
-                            mode: 'sharepoint',
-                            base_version_id: baseVersionId,
-                            target_version_id: targetVersionId,
-                          })
-                        }
-                      >
-                        {busyMode === 'analyze' && (
+                      {busyMode === 'analyze' && (
+                        <span className="flex items-center gap-1 text-muted-foreground">
                           <LoaderCircle className="size-3.5 animate-spin" />
-                        )}
-                        对比所选版本
-                      </Button>
+                          正在拉取对比...
+                        </span>
+                      )}
+                      {baseVersionId && targetVersionId && baseVersionId === targetVersionId && (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          请选择两个不同的版本
+                        </span>
+                      )}
                     </>
                   ) : (
                     <span className="text-muted-foreground">
-                      云端当前共 {versions.length} 个版本（尚无更早历史版本可供对比）
+                      云端当前仅 1 个版本（v{versions[0]?.version_label ?? '1.0'}），暂无更早版本
                     </span>
                   )}
                 </div>
@@ -491,7 +515,16 @@ function Content({
                 </div>
               )}
 
-              {activeDiff ? (
+              {busyMode === 'analyze' && !activeDiff ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed bg-muted/15 text-sm text-muted-foreground">
+                  <LoaderCircle className="size-6 animate-spin text-primary" />
+                  <p>
+                    {meta.sharepoint_ready
+                      ? '正在从 SharePoint 内存拉取最近两个历史版本并计算差异...'
+                      : '正在按需读取文件内容并计算差异...'}
+                  </p>
+                </div>
+              ) : activeDiff ? (
                 <SplitDiffViewer
                   fileName={displayName}
                   hasPreviousSnapshot={activeDiff.hasPreviousSnapshot}
@@ -514,52 +547,30 @@ function Content({
                   <Columns2 className="size-9 text-muted-foreground/60" />
                   <div className="space-y-1">
                     <p className="text-sm font-medium">
-                      {meta.sharepoint_ready
-                        ? '已就绪：点击即可直接从 SharePoint 拉取上一版与最新版左右对比（零本地下载）'
-                        : meta.has_snapshot
-                          ? '已有历史基线快照，点击即可与最新版进行左右对比'
-                          : '尚未读取过此文件的正文内容'}
+                      {meta.has_snapshot
+                        ? '已有本地基线快照，点击即可与最新版左右对比'
+                        : '尚未读取过此文件的正文内容'}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {meta.sharepoint_ready
-                        ? '内存直连官方 SharePoint 历史版本接口，无需下载到本地，也不需要提前建基线。'
-                        : '零自动下载保护生效中：配置 SharePoint 会话后可直接拉取任意文件历史版本，或点击下方按钮按需本地分析。'}
+                      零自动下载保护生效中：配置 SharePoint 会话后可免点击直连云端最近两版对比，或点击下方按钮按需本地读取。
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    {!meta.sharepoint_ready && (
-                      <Button size="sm" variant="outline" onClick={goConfigureSharePoint}>
-                        <Cloud className="size-3.5" />
-                        配置 SharePoint 云端历史版本
-                      </Button>
-                    )}
+                    <Button size="sm" variant="outline" onClick={goConfigureSharePoint}>
+                      <Cloud className="size-3.5" />
+                      配置 SharePoint 云端历史版本
+                    </Button>
                     <Button
                       size="sm"
-                      variant="outline"
                       disabled={busyMode !== null}
-                      onClick={() => {
-                        setTab('preview');
-                        void runPreview();
-                      }}
+                      onClick={() => void runAnalyze({ mode: 'local' })}
                     >
-                      {busyMode === 'preview' ? (
-                        <LoaderCircle className="size-3.5 animate-spin" />
-                      ) : (
-                        <Eye className="size-3.5" />
-                      )}
-                      仅预览最新内容（不覆盖基线）
-                    </Button>
-                    <Button size="sm" disabled={busyMode !== null} onClick={() => void runAnalyze()}>
                       {busyMode === 'analyze' ? (
                         <LoaderCircle className="size-3.5 animate-spin" />
                       ) : (
                         <Columns2 className="size-3.5" />
                       )}
-                      {meta.sharepoint_ready
-                        ? '拉取云端上一版对比'
-                        : meta.has_snapshot
-                          ? '按需读取并左右对比'
-                          : '按需读取并建立基线'}
+                      按需读取并分析
                     </Button>
                   </div>
                 </div>
@@ -568,10 +579,12 @@ function Content({
 
             {/* Tab 2: Page Document / Code Preview */}
             <TabsContent value="preview" className="mt-0 flex min-h-0 flex-1 flex-col">
-              {busyMode === 'preview' && !previewContent ? (
+              {busyMode !== null && previewContent === undefined ? (
                 <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle className="size-5 animate-spin" />
-                  正在按需提取文档内容并自动释放本地缓存...
+                  {meta.sharepoint_ready
+                    ? '正在从 SharePoint 内存加载文档预览...'
+                    : '正在按需提取文档内容并自动释放本地缓存...'}
                 </div>
               ) : previewContent !== undefined ? (
                 <DocumentPreviewPane
@@ -584,19 +597,10 @@ function Content({
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/15 p-8 text-center">
                   <Eye className="size-9 text-muted-foreground/60" />
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium">按需加载页面预览</p>
-                    <p className="text-xs text-muted-foreground">
-                      支持 Excel 多 Sheet 表格、Markdown 排版、Word 正文、PPT 卡片及代码行号预览，不覆盖已有对比基线。
-                    </p>
-                  </div>
+                  <p className="text-sm font-medium">按需加载页面预览</p>
                   <Button size="sm" disabled={busyMode !== null} onClick={() => void runPreview()}>
-                    {busyMode === 'preview' ? (
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                    ) : (
-                      <Eye className="size-3.5" />
-                    )}
-                    立即预览（阅后释放回云端）
+                    <Eye className="size-3.5" />
+                    按需读取并预览
                   </Button>
                 </div>
               )}
@@ -604,7 +608,12 @@ function Content({
 
             {/* Tab 3: 3-Point AI/Heuristic Summary */}
             <TabsContent value="summary" className="mt-0 min-h-0 flex-1 overflow-auto">
-              {diffResult ? (
+              {busyMode === 'analyze' && !diffResult ? (
+                <div className="flex h-52 items-center justify-center gap-2 text-sm text-muted-foreground">
+                  <LoaderCircle className="size-5 animate-spin" />
+                  正在生成 3 点结构化摘要...
+                </div>
+              ) : diffResult ? (
                 <Card className="space-y-4 p-5 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-2 font-semibold">
@@ -635,17 +644,20 @@ function Content({
                     </div>
                   ))}
                   <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
-                    <span>释放状态：{diffResult.evict_note}</span>
+                    <span>方式：{diffResult.evict_note}</span>
                   </div>
                 </Card>
               ) : (
                 <div className="flex h-52 flex-col items-center justify-center gap-3 rounded-lg border border-dashed text-center">
                   <p className="text-sm text-muted-foreground">
-                    尚未生成 3 点改动摘要，点击下方按钮执行分析（支持本地规则引擎或已配置的 OpenAI 兼容模型）。
+                    尚未生成 3 点改动摘要，点击下方按钮执行分析。
                   </p>
-                  <Button size="sm" disabled={busyMode !== null} onClick={() => void runAnalyze()}>
-                    {busyMode === 'analyze' && <LoaderCircle className="size-3.5 animate-spin" />}
-                    生成改动摘要与对比
+                  <Button
+                    size="sm"
+                    disabled={busyMode !== null}
+                    onClick={() => void runAnalyze({ mode: 'local' })}
+                  >
+                    按需读取并分析
                   </Button>
                 </div>
               )}
