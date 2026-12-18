@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Check,
+  CheckCircle2,
   ChevronRight,
   Cloud,
   Columns2,
@@ -85,17 +86,18 @@ function Inspector({ item }: { item: TreeItem }) {
       </div>
       <div className="line">
         <Badge variant="outline">{item.is_folder ? '文件夹' : item.ext || '文件'}</Badge>
-        {item.materialized ? (
-          <Badge variant="secondary">
-            <HardDrive size={13} />
-            已缓存
-          </Badge>
-        ) : (
-          <Badge variant="info">
-            <Cloud size={13} />
-            仅云端
-          </Badge>
-        )}
+        {!item.is_folder &&
+          (item.materialized ? (
+            <Badge variant="success" title="本地已同步（可离线访问）">
+              <CheckCircle2 size={13} />
+              本地已同步
+            </Badge>
+          ) : (
+            <Badge variant="info" title="仅在线可用（未占本地空间）">
+              <Cloud size={13} />
+              仅在线可用
+            </Badge>
+          ))}
       </div>
       <Button
         className="h-9 w-full shrink-0 px-2 text-xs"
@@ -249,8 +251,14 @@ function MillerColumn({
               {watched.has(item.id) && <span className="text-amber-500">★</span>}
               {item.is_folder ? (
                 <ChevronRight size={13} />
+              ) : item.materialized ? (
+                <span title="本地已同步（可离线访问）" className="inline-flex shrink-0">
+                  <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />
+                </span>
               ) : (
-                !item.materialized && <Cloud size={13} className="text-muted-foreground" />
+                <span title="仅在线可用（未占本地空间）" className="inline-flex shrink-0">
+                  <Cloud size={13} className="text-sky-500/85" />
+                </span>
               )}
             </button>
           ))}
@@ -302,7 +310,6 @@ export function VirtualFinderView() {
     loading,
     sort,
     order,
-    filter,
     request,
   } = useAppSelector((s) => s.finder);
   const scopes = useAppSelector((s) => s.app.scopes);
@@ -375,7 +382,7 @@ export function VirtualFinderView() {
   const path = columns.flatMap((c) => c.items.find((i) => i.id === c.selected)?.name ?? []);
   return (
     <div className="flex h-full min-h-[420px] flex-col">
-      <div className="shrink-0 space-y-2 border-b px-4 py-3">
+      <div className="shrink-0 border-b px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {activeTag ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -444,65 +451,52 @@ export function VirtualFinderView() {
               />
             </div>
           )}
-          {smartMode && (
+          <div className="line">
+            <Choice
+              label="排序"
+              width="w-32"
+              value={sort + order}
+              options={[
+                ['nameasc', '名称 A–Z'],
+                ['namedesc', '名称 Z–A'],
+                ['mtimedesc', '最近修改'],
+                ['mtimeasc', '最早修改'],
+                ['sizedesc', '从大到小'],
+                ['sizeasc', '从小到大'],
+              ]}
+              onChange={(v) => {
+                const nextOrder = v.endsWith('asc') ? 'asc' : 'desc';
+                change({ sort: v.slice(0, -nextOrder.length) as Ordering['sort'], order: nextOrder });
+              }}
+            />
             <Button
               size="sm"
-              variant="outline"
-              onClick={() => d(setSearchQuery(''))}
+              variant={smartMode === 'recent' ? 'default' : 'ghost'}
+              onClick={() =>
+                d(smartMode === 'recent' ? setSearchQuery('') : smartSearch({ mode: 'recent' }))
+              }
             >
-              <X className="size-3.5" />
-              返回云盘目录
+              <Clock />
+              最近 72h
             </Button>
-          )}
-        </div>
-        <div className="line">
-          <Segments
-            value={filter}
-            options={[
-              ['all', '全部'],
-              ['cloud', '仅云端'],
-              ['local', '已缓存'],
-            ]}
-            onChange={(v) => change({ filter: v as Ordering['filter'] })}
-          />
-          <Choice
-            label="排序"
-            width="w-32"
-            value={sort + order}
-            options={[
-              ['nameasc', '名称 A–Z'],
-              ['namedesc', '名称 Z–A'],
-              ['mtimedesc', '最近修改'],
-              ['mtimeasc', '最早修改'],
-              ['sizedesc', '从大到小'],
-              ['sizeasc', '从小到大'],
-            ]}
-            onChange={(v) => {
-              const order = v.endsWith('asc') ? 'asc' : 'desc';
-              change({ sort: v.slice(0, -order.length) as Ordering['sort'], order });
-            }}
-          />
-          <Button
-            size="sm"
-            variant={smartMode === 'recent' ? 'default' : 'ghost'}
-            onClick={() =>
-              d(smartMode === 'recent' ? setSearchQuery('') : smartSearch({ mode: 'recent' }))
-            }
-          >
-            <Clock />
-            最近 72h
-          </Button>
-          <Button
-            size="sm"
-            variant={smartMode === 'large' ? 'default' : 'ghost'}
-            onClick={() =>
-              d(smartMode === 'large' ? setSearchQuery('') : smartSearch({ mode: 'large' }))
-            }
-          >
-            <Database />
-            大文件 &gt;50MB
-          </Button>
-          {loading && <LoaderCircle className="size-4 animate-spin" />}
+            <Button
+              size="sm"
+              variant={smartMode === 'large' ? 'default' : 'ghost'}
+              onClick={() =>
+                d(smartMode === 'large' ? setSearchQuery('') : smartSearch({ mode: 'large' }))
+              }
+            >
+              <Database />
+              大文件 &gt;50MB
+            </Button>
+            {smartMode && (
+              <Button size="sm" variant="outline" onClick={() => d(setSearchQuery(''))}>
+                <X className="size-3.5" />
+                返回云盘目录
+              </Button>
+            )}
+            {loading && <LoaderCircle className="size-4 animate-spin" />}
+          </div>
         </div>
       </div>
       {smartMode ? (
@@ -532,6 +526,16 @@ export function VirtualFinderView() {
                 <p className="sub truncate">{i.path}</p>
               </div>
               {watched.has(i.id) && <span className="text-amber-500">★</span>}
+              {!i.is_folder &&
+                (i.materialized ? (
+                  <span title="本地已同步（可离线访问）" className="inline-flex shrink-0">
+                    <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
+                  </span>
+                ) : (
+                  <span title="仅在线可用（未占本地空间）" className="inline-flex shrink-0">
+                    <Cloud size={14} className="text-sky-500/85" />
+                  </span>
+                ))}
               {!i.is_folder && canDiff(i, maxDiffMb) && (
                 <div className="flex items-center gap-1 whitespace-nowrap">
                   <Preview id={i.id} label="预览" />

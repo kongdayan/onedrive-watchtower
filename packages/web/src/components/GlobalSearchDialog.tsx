@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
+  CheckCircle2,
   Clock,
   Cloud,
   Columns2,
@@ -514,9 +515,16 @@ export function GlobalSearchDialog() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate font-medium">{item.name}</span>
-                              {!item.is_folder && !item.materialized && (
-                                <Cloud className="size-3 shrink-0 text-muted-foreground" />
-                              )}
+                              {!item.is_folder &&
+                                (item.materialized ? (
+                                  <span title="本地已同步（可离线访问）" className="inline-flex shrink-0">
+                                    <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
+                                  </span>
+                                ) : (
+                                  <span title="仅在线可用（未占本地空间）" className="inline-flex shrink-0">
+                                    <Cloud className="size-3 text-sky-500/85" />
+                                  </span>
+                                ))}
                             </div>
                             <p className="truncate text-[11px] text-muted-foreground">
                               {item.path || '/' + item.name}
