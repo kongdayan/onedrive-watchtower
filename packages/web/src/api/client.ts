@@ -71,6 +71,10 @@ export const api = {
       query('children', { parent_id, sort, order, filter, offset, limit: 300 }),
     ),
   item: (id: number) => request<ItemDetailResponse>('item?id=' + id),
+  itemByPath: (path: string, fallbackParent = false) =>
+    request<ItemDetailResponse & { exact: boolean }>(
+      query('item/by-path', { path, ...(fallbackParent ? { fallback_parent: 1 } : {}) }),
+    ),
   search: (q: string, limit = 120) => request<SearchResponse>(query('search', { q, limit })),
   recent: () => request<{ items: TreeItem[] }>('recent?hours=72&limit=120'),
   large: () => request<{ items: TreeItem[] }>('large?min_mb=50&limit=120'),

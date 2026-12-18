@@ -148,7 +148,15 @@ export function Jump({ id }: { id: number }) {
     </Button>
   );
 }
-export function Preview({ id, label = '预览' }: { id: number; label?: string }) {
+export function Preview({
+  id,
+  path,
+  label = '预览',
+}: {
+  id: number;
+  path?: string;
+  label?: string;
+}) {
   const d = useAppDispatch();
   return (
     <Button
@@ -157,7 +165,7 @@ export function Preview({ id, label = '预览' }: { id: number; label?: string }
       className="shrink-0 whitespace-nowrap"
       onClick={(e) => {
         e.stopPropagation();
-        d(openPreview(id));
+        d(path ? openDiff({ id, tab: 'preview', path }) : openPreview(id));
       }}
     >
       <Eye />
@@ -165,7 +173,15 @@ export function Preview({ id, label = '预览' }: { id: number; label?: string }
     </Button>
   );
 }
-export function Diff({ id, label = '左右对比' }: { id: number; label?: string }) {
+export function Diff({
+  id,
+  path,
+  label = '左右对比',
+}: {
+  id: number;
+  path?: string;
+  label?: string;
+}) {
   const d = useAppDispatch();
   return (
     <Button
@@ -174,7 +190,7 @@ export function Diff({ id, label = '左右对比' }: { id: number; label?: strin
       className="shrink-0 whitespace-nowrap"
       onClick={(e) => {
         e.stopPropagation();
-        d(openDiff(id));
+        d(path ? openDiff({ id, tab: 'diff', path }) : openDiff(id));
       }}
     >
       <GitCompareArrows />

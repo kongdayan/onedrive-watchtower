@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  Check,
   ChevronRight,
   Cloud,
   Columns2,
+  Copy,
   Eye,
   HardDrive,
+  Link2,
   Star,
   Clock,
   Database,
@@ -28,6 +31,7 @@ import {
 import { Choice, Diff, Empty, FileIcon, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { buildShareableUrl } from '@/lib/urlState';
 import { cn, formatBytes, formatTimestamp, formatCount, canDiff } from '@/lib/utils';
 
 function Inspector({ item }: { item: TreeItem }) {
@@ -35,6 +39,21 @@ function Inspector({ item }: { item: TreeItem }) {
   const watch = useAppSelector((s) => s.watchlist.items.find((w) => w.item_id === item.id));
   const inherited = useAppSelector((s) => s.finder.inheritedWatches);
   const settings = useAppSelector((s) => s.settings.settings);
+  const [copied, setCopied] = useState<'link' | 'path' | null>(null);
+  const fullPath = item.path || '/' + item.name;
+
+  async function copy(kind: 'link' | 'path') {
+    const value =
+      kind === 'link' ? buildShareableUrl({ view: 'finder', finderPath: fullPath }) : fullPath;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(kind);
+      d(toast(kind === 'link' ? '已复制目录直达链接' : '已复制完整云盘路径'));
+      setTimeout(() => setCopied(null), 1800);
+    } catch {
+      d(toast('复制失败，请手动复制浏览器地址栏链接'));
+    }
+  }
   const fields = [
     ['大小', formatBytes(item.size)],
     ...(item.is_folder
@@ -107,6 +126,36 @@ function Inspector({ item }: { item: TreeItem }) {
           </Button>
         </div>
       )}
+      <div className="grid grid-cols-2 gap-2">
+        <Button
+          type="button"
+          className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+          variant="outline"
+          onClick={() => void copy('link')}
+          title="复制 Watchtower 直达链接，发给同事即可直达此位置"
+        >
+          {copied === 'link' ? (
+            <Check className="size-3.5 text-emerald-600" />
+          ) : (
+            <Link2 className="size-3.5" />
+          )}
+          {copied === 'link' ? '已复制链接' : '复制直达链接'}
+        </Button>
+        <Button
+          type="button"
+          className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+          variant="outline"
+          onClick={() => void copy('path')}
+          title={fullPath}
+        >
+          {copied === 'path' ? (
+            <Check className="size-3.5 text-emerald-600" />
+          ) : (
+            <Copy className="size-3.5" />
+          )}
+          {copied === 'path' ? '已复制路径' : '复制路径'}
+        </Button>
+      </div>
       <dl className="space-y-3 border-t pt-4 text-xs">
         {fields.map(([k, v]) => (
           <div className="flex gap-3" key={k}>

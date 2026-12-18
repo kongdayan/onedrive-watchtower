@@ -143,7 +143,7 @@ const responses: Record<string, unknown> = {
   },
   '/api/updates': { items: [event], total: 1, live_count: 1, has_more: false },
   '/api/updates/filters': { actions: [], modifiers: [] },
-  '/api/diff/5': { supported: true, result: null },
+  '/api/diff/5': { supported: true, result: null, item: file },
   '/api/diff/5/analyze': {
     ...file,
     summary: { mode: 'heuristic', core_change: '补充范围' },
@@ -152,6 +152,7 @@ const responses: Record<string, unknown> = {
   },
   '/api/children': { items: [file], total: 1, has_more: false },
   '/api/item': { item: file, ancestors: [], inherited_watches: [] },
+  '/api/item/by-path': { item: file, ancestors: [], inherited_watches: [], exact: true },
   '/api/digest/generate': {
     title: '简报',
     markdown: '# 团队简报\n\n- **AI\\_at\\_SJ.xlsx** · Ada',
@@ -296,11 +297,14 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     await click('main button', 'report.md');
     expect(requests).toContain('GET /api/diff/5');
     expect(requests).not.toContain('POST /api/diff/5/analyze');
+    expect(window.location.search).toContain('diff=/report.md');
     await click('[role=dialog] button', '按需读取');
     expect(document.body.textContent).toContain('补充范围');
     await click('[role=dialog] button', '关闭');
+    expect(window.location.search).not.toContain('diff=');
     await click('main button', '查看该 Tag');
     expect(requests.some((r) => r.includes('tag=' + encodeURIComponent('设计')))).toBe(true);
+    expect(window.location.pathname).toBe('/updates');
     await act(async () => {
       const e = { ...event, id: 101 };
       stream.dispatchEvent(
@@ -313,6 +317,8 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(el.textContent).toContain('验收');
     await click('tbody button', 'report.md');
     expect(el.textContent).toContain('内容哈希');
+    expect(window.location.pathname).toBe('/finder');
+    expect(window.location.search).toContain('path=/report.md');
     // Finder no longer duplicates the global search input
     expect(document.querySelector('#global-search')).toBeNull();
     // Header unified command search opens without switching away and searches both OneDrive + Teams
@@ -379,6 +385,7 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
   } finally {
     await act(async () => root.unmount());
     el.remove();
+    window.history.replaceState(null, '', '/');
     vi.unstubAllGlobals();
   }
 });

@@ -1,7 +1,13 @@
 import { createSlice, createAsyncThunk, isAnyOf, type PayloadAction } from '@reduxjs/toolkit';
-import type { ScopeSummary, TreeItem, WatchItem, SseUpdatePayload } from '@watchtower/shared';
+import type {
+  ItemDetailResponse,
+  ScopeSummary,
+  TreeItem,
+  WatchItem,
+  SseUpdatePayload,
+} from '@watchtower/shared';
 import { api, type Ordering } from '@/api/client';
-import { setActiveView } from './appSlice';
+import { setActiveView, toast } from './appSlice';
 
 export interface Column {
   parent: number;
@@ -100,27 +106,32 @@ export const selectRow = thunk(
     };
   },
 );
-export const jumpToItem = thunk('finder/jump', async (id: number, ctx) => {
-  ctx.dispatch(setActiveView('finder'));
-  const { item, ancestors, inherited_watches } = await api.item(id);
-  const { app, finder } = ctx.getState();
+async function buildJumpState(detail: ItemDetailResponse, state: State) {
+  const { item, ancestors, inherited_watches } = detail;
+  const { app, finder } = state;
   const scope = app.scopes.find((s) => s.scope_key === item.scope_key);
-  if (scope?.root_id === item.id) {
+  const scopeRootAncestor = ancestors.find((a) => a.parent_id === 0);
+  const rootId = scope?.root_id ?? (item.parent_id === 0 ? item.id : scopeRootAncestor?.id);
+  const rootName =
+    scope?.display_name ??
+    (item.parent_id === 0 ? item.name : (scopeRootAncestor?.name ?? item.scope_key));
+
+  if (rootId === item.id) {
     return {
-      columns: [await column(item.id, scope.display_name, finder)],
+      columns: [await column(item.id, rootName, finder)],
       activeScopeKey: item.scope_key,
       focusedColIndex: 0,
       selectedItem: item,
       inheritedWatches: inherited_watches,
     };
   }
-  const path = ancestors.filter((a) => a.id !== item.id && a.id !== scope?.root_id);
+  const path = ancestors.filter((a) => a.id !== item.id && a.id !== rootId);
   if (path[0]?.id === item.parent_id) path.reverse();
   path.push(item);
   const parents = [
     {
-      id: scope?.root_id ?? path[0]?.parent_id ?? item.parent_id,
-      name: scope?.display_name ?? item.scope_key,
+      id: rootId ?? path[0]?.parent_id ?? item.parent_id,
+      name: rootName,
     },
     ...path.filter((a) => a.is_folder),
   ];
@@ -132,6 +143,19 @@ export const jumpToItem = thunk('finder/jump', async (id: number, ctx) => {
     selectedItem: item,
     inheritedWatches: inherited_watches,
   };
+}
+export const jumpToItem = thunk('finder/jump', async (id: number, ctx) => {
+  ctx.dispatch(setActiveView('finder'));
+  const detail = await api.item(id);
+  return buildJumpState(detail, ctx.getState());
+});
+export const jumpToPath = thunk('finder/jumpPath', async (rawPath: string, ctx) => {
+  ctx.dispatch(setActiveView('finder'));
+  const detail = await api.itemByPath(rawPath, true);
+  if (!detail.exact) {
+    ctx.dispatch(toast(`原目标已移动或不存在，已定位至最近父目录：${detail.item.path ?? detail.item.name}`));
+  }
+  return buildJumpState(detail, ctx.getState());
 });
 export const loadMore = thunk(
   'finder/more',
@@ -246,7 +270,13 @@ const finderSlice = createSlice({
         }
       })
       .addMatcher(
-        isAnyOf(openScope.pending, jumpToItem.pending, selectRow.pending, smartSearch.pending),
+        isAnyOf(
+          openScope.pending,
+          jumpToItem.pending,
+          jumpToPath.pending,
+          selectRow.pending,
+          smartSearch.pending,
+        ),
         (s, a) => {
           s.loading = true;
           s.request = a.meta.requestId;
@@ -262,7 +292,7 @@ const finderSlice = createSlice({
         },
       )
       .addMatcher(
-        isAnyOf(openScope.fulfilled, jumpToItem.fulfilled, selectRow.fulfilled),
+        isAnyOf(openScope.fulfilled, jumpToItem.fulfilled, jumpToPath.fulfilled, selectRow.fulfilled),
         (s, a) => {
           if (s.request === a.meta.requestId) {
             Object.assign(s, a.payload);
@@ -271,7 +301,13 @@ const finderSlice = createSlice({
         },
       )
       .addMatcher(
-        isAnyOf(openScope.rejected, jumpToItem.rejected, selectRow.rejected, smartSearch.rejected),
+        isAnyOf(
+          openScope.rejected,
+          jumpToItem.rejected,
+          jumpToPath.rejected,
+          selectRow.rejected,
+          smartSearch.rejected,
+        ),
         (s, a) => {
           if (s.request === a.meta.requestId) s.loading = false;
         },

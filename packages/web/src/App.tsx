@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Grid2X2,
@@ -13,9 +13,20 @@ import {
   Database,
   Video,
 } from 'lucide-react';
+import { api } from './api/client';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 import { connect } from './store/live';
-import { setActiveView, setSearchOpen, type View } from './store/appSlice';
+import {
+  openDiff,
+  setActiveView,
+  setSearchOpen,
+  toast,
+  type View,
+} from './store/appSlice';
+import { jumpToPath, smartSearch } from './store/finderSlice';
+import { openTeamsMeeting } from './store/teamsSlice';
+import { setFilters } from './store/updatesSlice';
+import { buildAppUrl, parseAppUrl } from './lib/urlState';
 import { cn, formatBytes, formatCount } from './lib/utils';
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
@@ -56,8 +67,30 @@ export function App() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
-  const { activeView, scopes, watcher, sseConnected, perf, unreadWatched, searchOpen } =
-    useAppSelector((s) => s.app);
+  const {
+    activeView,
+    scopes,
+    watcher,
+    sseConnected,
+    perf,
+    unreadWatched,
+    searchOpen,
+    activeDiffItemId,
+    activeDiffItemPath,
+    activeDiffTab,
+  } = useAppSelector((s) => s.app);
+  const {
+    selectedItem: finderSelectedItem,
+    activeScopeKey: finderScopeKey,
+    smartMode: finderSmartMode,
+  } = useAppSelector((s) => s.finder);
+  const {
+    watchedOnly: updatesWatchedOnly,
+    tag: updatesTag,
+    modifiedBy: updatesModifiedBy,
+    action: updatesAction,
+  } = useAppSelector((s) => s.updates);
+  const activeMeetingId = useAppSelector((s) => s.teams.activeMeetingId);
   const count = useAppSelector((s) => s.watchlist.items.length);
   const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
   const [title, , Page] = pages[activeView];
@@ -65,7 +98,128 @@ export function App() {
   const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
   const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
   const online = sseConnected && watcher?.online;
+  const [urlHydrated, setUrlHydrated] = useState(false);
+  const hydrateSeq = useRef(0);
+
+  const hydrateFromLocation = useCallback(async () => {
+    if (typeof window === 'undefined') {
+      setUrlHydrated(true);
+      return;
+    }
+    const seq = ++hydrateSeq.current;
+    const parsed = parseAppUrl(window.location);
+
+    if (parsed.view) {
+      d(setActiveView(parsed.view));
+    }
+    if (Object.keys(parsed.updatesFilters).length > 0) {
+      d(setFilters(parsed.updatesFilters));
+    }
+
+    const pending: Promise<unknown>[] = [];
+
+    if (parsed.smartMode) {
+      d(setActiveView('finder'));
+      pending.push(d(smartSearch({ mode: parsed.smartMode })));
+    } else if (parsed.path) {
+      pending.push(
+        d(jumpToPath(parsed.path)).catch(() => {
+          /* Handled cleanly via toast; keep page rendering smoothly. */
+        }),
+      );
+    }
+
+    if (parsed.diff) {
+      if (/^\d+$/.test(parsed.diff)) {
+        d(openDiff({ id: Number(parsed.diff), tab: parsed.diffTab }));
+      } else {
+        pending.push(
+          api
+            .itemByPath(parsed.diff)
+            .then((detail) => {
+              if (seq !== hydrateSeq.current) return;
+              d(
+                openDiff({
+                  id: detail.item.id,
+                  tab: parsed.diffTab,
+                  path: detail.item.path ?? parsed.diff,
+                }),
+              );
+            })
+            .catch(() => {
+              if (seq === hydrateSeq.current) {
+                d(toast(`未在当前云盘索引中找到对比文件：${parsed.diff}`));
+              }
+            }),
+        );
+      }
+    }
+
+    if (parsed.meetingId) {
+      d(openTeamsMeeting(parsed.meetingId));
+    }
+
+    await Promise.allSettled(pending);
+    if (seq === hydrateSeq.current) setUrlHydrated(true);
+  }, [d]);
+
   useEffect(connect, []);
+
+  useEffect(() => {
+    void hydrateFromLocation();
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setUrlHydrated(false);
+      void hydrateFromLocation();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [hydrateFromLocation]);
+
+  const activeScope = scopes.find((s) => s.scope_key === finderScopeKey);
+  const finderUrlPath =
+    finderSelectedItem?.path ?? (activeScope ? '/' + activeScope.display_name : '');
+
+  // Passively reflect current view, OneDrive path, diff file path, and Teams meeting into browser URL
+  useEffect(() => {
+    if (!urlHydrated || typeof window === 'undefined') return;
+    const nextUrl = buildAppUrl({
+      view: activeView,
+      finderPath: finderUrlPath,
+      smartMode: finderSmartMode,
+      diffId: activeDiffItemId,
+      diffPath: activeDiffItemPath,
+      diffTab: activeDiffTab,
+      meetingId: activeMeetingId,
+      updatesFilters: {
+        watchedOnly: updatesWatchedOnly,
+        tag: updatesTag,
+        modifiedBy: updatesModifiedBy,
+        action: updatesAction,
+      },
+    });
+    const currentUrl = window.location.pathname + window.location.search;
+    if (currentUrl !== nextUrl) {
+      try {
+        window.history.replaceState(null, '', nextUrl);
+      } catch {
+        /* Ignore history restrictions in embedded/sandboxed frames. */
+      }
+    }
+  }, [
+    urlHydrated,
+    activeView,
+    finderUrlPath,
+    finderSmartMode,
+    activeDiffItemId,
+    activeDiffItemPath,
+    activeDiffTab,
+    activeMeetingId,
+    updatesWatchedOnly,
+    updatesTag,
+    updatesModifiedBy,
+    updatesAction,
+  ]);
   function openSearch() {
     d(setSearchOpen(true));
   }

@@ -24,6 +24,7 @@ import {
   markUpdatesRead,
   queryChildren,
   queryInfiniteUpdates,
+  queryItemByPath,
   queryItemDetail,
   queryLargeItems,
   queryRecentItems,
@@ -201,6 +202,24 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (!detail) return reply.code(404).send({ message: '未找到指定节点' });
     return detail;
   });
+
+  app.get<{ Querystring: { path?: string; fallback_parent?: string } }>(
+    '/api/item/by-path',
+    (req, reply) => {
+      const targetPath = stringParam(req.query.path);
+      if (!targetPath) return reply.code(400).send({ message: '缺少有效的路径参数 path' });
+      const fallbackParent = boolParam(req.query.fallback_parent);
+      const detail = withMetaDb(metaDbPath, (metaDb) =>
+        withStateDb(
+          stateDbPath,
+          (stateDb) => queryItemByPath(metaDb, stateDb, targetPath, { fallbackParent }),
+          true,
+        ),
+      );
+      if (!detail) return reply.code(404).send({ message: `未在当前云盘索引中找到路径：${targetPath}` });
+      return detail;
+    },
+  );
 
   app.get<{ Querystring: { q?: string; limit?: string } }>('/api/search', (req) => {
     const q = stringParam(req.query.q);

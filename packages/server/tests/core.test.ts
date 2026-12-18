@@ -22,6 +22,7 @@ import {
   matchEventToWatches,
   queryChildren,
   queryInfiniteUpdates,
+  queryItemByPath,
   queryItemDetail,
   queryUpdateFilterOptions,
   searchItems,
@@ -717,4 +718,27 @@ it('inspects source root folders and browses local paths cleanly without hardcod
   for (const s of defaults.driveSources) {
     expect(s.includeRootFolders ?? []).toEqual([]);
   }
+});
+
+it('resolves OneDrive items by full path with Unicode normalization and optional parent fallback', () => {
+  roots();
+  add({ item_id: 11, parent_id: 10, name: '20 Projects', is_folder: true });
+  add({ item_id: 12, parent_id: 11, name: 'Café Plan.docx', size: 120 });
+
+  read((m, s) => {
+    const exact = queryItemByPath(m, s, '/A/20 Projects/Café Plan.docx');
+    expect(exact?.exact).toBe(true);
+    expect(exact?.item.id).toBe(12);
+    expect(exact?.ancestors.map((a) => a.name)).toEqual(['A', '20 Projects']);
+
+    // NFD decomposed path from macOS matches NFC stored name
+    const nfdPath = '/A/20 Projects/Cafe\u0301 Plan.docx';
+    expect(queryItemByPath(m, s, nfdPath)?.item.id).toBe(12);
+
+    // Missing leaf returns null by default, or deepest existing parent when fallbackParent=true
+    expect(queryItemByPath(m, s, '/A/20 Projects/deleted.docx')).toBeNull();
+    const fallback = queryItemByPath(m, s, '/A/20 Projects/deleted.docx', { fallbackParent: true });
+    expect(fallback?.exact).toBe(false);
+    expect(fallback?.item.id).toBe(11);
+  });
 });

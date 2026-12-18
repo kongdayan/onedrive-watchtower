@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Cloud,
   Columns2,
   Eye,
   FileText,
+  Link2,
   LoaderCircle,
   Maximize2,
   Minimize2,
@@ -14,7 +16,14 @@ import {
 import type { CloudFileVersion, DocDiffResult, DocPreviewResult } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, setActiveView, type DiffModalTab } from '@/store/appSlice';
+import {
+  openDiff,
+  setActiveDiffMeta,
+  setActiveView,
+  toast,
+  type DiffModalTab,
+} from '@/store/appSlice';
+import { buildShareableUrl } from '@/lib/urlState';
 import { cn, formatBytes } from '@/lib/utils';
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
@@ -53,7 +62,19 @@ function Content({
   const [preferTextDiff, setPreferTextDiff] = useState(false);
   const [error, setError] = useState('');
   const [busyMode, setBusyMode] = useState<null | 'preview' | 'analyze'>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const activeView = useAppSelector((s) => s.app.activeView);
   const settings = useAppSelector((s) => s.settings.settings);
+  const initialTabRef = useRef(initialTab);
+  initialTabRef.current = initialTab;
+
+  const switchMode = useCallback(
+    (next: 'diff' | 'preview') => {
+      setMode(next);
+      dispatch(setActiveDiffMeta({ id, tab: next }));
+    },
+    [dispatch, id],
+  );
 
   const runPreview = useCallback(async () => {
     setBusyMode('preview');
@@ -108,7 +129,8 @@ function Content({
 
   useEffect(() => {
     let current = true;
-    setMode(initialTab === 'preview' ? 'preview' : 'diff');
+    const startTab = initialTabRef.current;
+    setMode(startTab === 'preview' ? 'preview' : 'diff');
     setError('');
     setVersionsError('');
     setVersions([]);
@@ -123,6 +145,8 @@ function Content({
         if (!current) return;
         setMeta(r);
         setDiffResult(r.result);
+        const resolvedPath = r.result?.path ?? r.item?.path;
+        if (resolvedPath) dispatch(setActiveDiffMeta({ id, path: resolvedPath }));
         if (r.result?.available_versions?.length) {
           setVersions(r.result.available_versions);
           setSelectedTargetId(r.result.available_versions[0]?.id ?? 'current');
@@ -153,7 +177,7 @@ function Content({
                 if (current) setVersionsError(e.message);
               });
           }
-        } else if (initialTab === 'preview' && r.supported && !r.result?.new_text) {
+        } else if (startTab === 'preview' && r.supported && !r.result?.new_text) {
           void runPreview();
         }
       })
@@ -163,7 +187,11 @@ function Content({
     return () => {
       current = false;
     };
-  }, [id, initialTab, runAnalyze, runPreview]);
+  }, [dispatch, id, runAnalyze, runPreview]);
+
+  useEffect(() => {
+    setMode(initialTab === 'preview' ? 'preview' : 'diff');
+  }, [initialTab]);
 
   const item = meta?.item;
   const displayName = diffResult?.name ?? previewResult?.name ?? item?.name ?? '文档对比与预览';
@@ -172,6 +200,28 @@ function Content({
   const displaySize = diffResult?.size ?? previewResult?.size ?? item?.size ?? 0;
   const displayModifier =
     diffResult?.modified_by ?? previewResult?.modified_by ?? item?.modified_by ?? '';
+
+  useEffect(() => {
+    if (displayPath) dispatch(setActiveDiffMeta({ id, path: displayPath }));
+  }, [dispatch, id, displayPath]);
+
+  async function copyShareLink() {
+    const shareUrl = buildShareableUrl({
+      view: activeView,
+      finderPath: activeView === 'finder' ? displayPath : undefined,
+      diffId: id,
+      diffPath: displayPath || undefined,
+      diffTab: mode,
+    });
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      dispatch(toast('已复制直达链接（含完整云盘路径）'));
+      setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      dispatch(toast('复制失败，可直接复制浏览器地址栏链接'));
+    }
+  }
 
   const activeDiff = previewResult?.live_diff
     ? {
@@ -239,7 +289,7 @@ function Content({
     setCompareSiblingId(null);
     setSelectedTargetId(targetId);
     setSelectedBaseId(baseId);
-    setMode('diff');
+    switchMode('diff');
     void runAnalyze({
       mode: 'sharepoint',
       target_version_id: targetId,
@@ -249,7 +299,7 @@ function Content({
 
   function handleCompareSibling(siblingId: number) {
     setCompareSiblingId(siblingId);
-    setMode('diff');
+    switchMode('diff');
     void runAnalyze({ compare_item_id: siblingId });
   }
 
@@ -315,7 +365,7 @@ function Content({
                 size="xs"
                 variant={mode === 'diff' ? 'default' : 'ghost'}
                 className="h-7 shrink-0 px-2.5 text-xs whitespace-nowrap"
-                onClick={() => setMode('diff')}
+                onClick={() => switchMode('diff')}
               >
                 <Columns2 className="size-3.5" />
                 对比
@@ -324,13 +374,27 @@ function Content({
                 size="xs"
                 variant={mode === 'preview' ? 'default' : 'ghost'}
                 className="h-7 shrink-0 px-2.5 text-xs whitespace-nowrap"
-                onClick={() => setMode('preview')}
+                onClick={() => switchMode('preview')}
               >
                 <Eye className="size-3.5" />
                 预览
               </Button>
             </div>
           )}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
+            onClick={() => void copyShareLink()}
+            title="复制包含完整路径的直达链接，发给同事即可打开"
+          >
+            {copiedLink ? (
+              <Check className="size-3.5 text-emerald-600" />
+            ) : (
+              <Link2 className="size-3.5" />
+            )}
+            <span className="hidden sm:inline">{copiedLink ? '已复制' : '复制链接'}</span>
+          </Button>
           {meta?.supported && (activeDiff || previewContent !== undefined) && (
             <Button
               size="xs"
@@ -571,7 +635,7 @@ export function DocDiffSheet() {
           )}
         >
           <Content
-            key={`${id}-${initialTab}`}
+            key={id}
             id={id}
             initialTab={initialTab}
             expanded={expanded}

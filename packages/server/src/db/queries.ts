@@ -199,6 +199,71 @@ export function queryItemDetail(meta: Db, state: Db, id: number): ItemDetailResp
     ),
   };
 }
+export function queryItemByPath(
+  meta: Db,
+  state: Db,
+  rawPath: string,
+  options?: { fallbackParent?: boolean },
+): (ItemDetailResponse & { exact: boolean }) | null {
+  const segments = rawPath
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!segments.length) return null;
+
+  let parentId = 0;
+  let lastMatchedId: number | null = null;
+  let exact = true;
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    let hit =
+      one<{ id: number }>(meta, 'SELECT id FROM items WHERE parent_id=? AND name=? LIMIT 1', parentId, seg) ??
+      one<{ id: number }>(
+        meta,
+        'SELECT id FROM items WHERE parent_id=? AND name COLLATE NOCASE=? LIMIT 1',
+        parentId,
+        seg,
+      );
+
+    // Handle macOS NFD vs browser NFC Unicode normalization transparently
+    if (!hit) {
+      const targetNorm = seg.normalize('NFC').toLowerCase();
+      const siblings = rows<{ id: number; name: string }>(
+        meta,
+        'SELECT id, name FROM items WHERE parent_id=?',
+        parentId,
+      );
+      const normHit = siblings.find((s) => s.name.normalize('NFC').toLowerCase() === targetNorm);
+      if (normHit) hit = { id: normHit.id };
+    }
+
+    // Root segment may match scopes.display_name or scopes.scope_key
+    if (!hit && i === 0) {
+      const scopeRow = one<{ root_id: number }>(
+        meta,
+        'SELECT root_id FROM scopes WHERE display_name COLLATE NOCASE=? OR scope_key COLLATE NOCASE=? LIMIT 1',
+        seg,
+        seg,
+      );
+      if (scopeRow) hit = { id: scopeRow.root_id };
+    }
+
+    if (!hit) {
+      exact = false;
+      break;
+    }
+    parentId = hit.id;
+    lastMatchedId = hit.id;
+  }
+
+  if (lastMatchedId === null) return null;
+  if (!exact && !options?.fallbackParent) return null;
+  const detail = queryItemDetail(meta, state, lastMatchedId);
+  if (!detail) return null;
+  return { ...detail, exact };
+}
 export function searchItems(meta: Db, q: string, limit = 100): SearchResponse {
   const start = performance.now();
   const items = rows<TreeItem>(

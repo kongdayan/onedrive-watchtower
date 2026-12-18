@@ -27,7 +27,7 @@ interface Toast {
   alert?: UpdateEvent;
 }
 export type DiffModalTab = 'diff' | 'preview' | 'summary';
-export type OpenDiffPayload = number | null | { id: number; tab?: DiffModalTab };
+export type OpenDiffPayload = number | null | { id: number; tab?: DiffModalTab; path?: string };
 interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   activeView: View;
   sseConnected: boolean;
@@ -37,6 +37,7 @@ interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   toasts: Toast[];
   alerts: UpdateEvent[];
   activeDiffItemId: number | null;
+  activeDiffItemPath: string | null;
   activeDiffTab: DiffModalTab;
   watchDialogTarget: Target | null;
   searchOpen: boolean;
@@ -53,6 +54,7 @@ const initialState: AppState = {
   toasts: [],
   alerts: [],
   activeDiffItemId: null,
+  activeDiffItemPath: null,
   activeDiffTab: 'diff',
   watchDialogTarget: null,
   searchOpen: false,
@@ -91,19 +93,35 @@ const appSlice = createSlice({
     openDiff(s, a: PayloadAction<OpenDiffPayload>) {
       if (a.payload === null) {
         s.activeDiffItemId = null;
+        s.activeDiffItemPath = null;
         return;
       }
       if (typeof a.payload === 'number') {
+        if (s.activeDiffItemId !== a.payload) s.activeDiffItemPath = null;
         s.activeDiffItemId = a.payload;
         s.activeDiffTab = 'diff';
         return;
+      }
+      if (s.activeDiffItemId !== a.payload.id) {
+        s.activeDiffItemPath = a.payload.path ?? null;
+      } else if (a.payload.path) {
+        s.activeDiffItemPath = a.payload.path;
       }
       s.activeDiffItemId = a.payload.id;
       s.activeDiffTab = a.payload.tab ?? 'diff';
     },
     openPreview(s, a: PayloadAction<number>) {
+      if (s.activeDiffItemId !== a.payload) s.activeDiffItemPath = null;
       s.activeDiffItemId = a.payload;
       s.activeDiffTab = 'preview';
+    },
+    setActiveDiffMeta(
+      s,
+      a: PayloadAction<{ id: number; path?: string; tab?: DiffModalTab }>,
+    ) {
+      if (s.activeDiffItemId !== a.payload.id) return;
+      if (a.payload.path) s.activeDiffItemPath = a.payload.path;
+      if (a.payload.tab) s.activeDiffTab = a.payload.tab;
     },
     openWatch(s, a: PayloadAction<Target | null>) {
       s.watchDialogTarget = a.payload;
@@ -172,6 +190,7 @@ export const {
   setUnread,
   openDiff,
   openPreview,
+  setActiveDiffMeta,
   openWatch,
   setSearchOpen,
   toast,

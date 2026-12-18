@@ -238,8 +238,8 @@ export function LiveUpdatesView() {
                   <TableCell className="text-right">
                     {!e.tombstoned && canDiff(e, limit) && (
                       <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                        <Preview id={e.item_id} label="预览" />
-                        <Diff id={e.item_id} label="对比" />
+                        <Preview id={e.item_id} path={e.path} label="预览" />
+                        <Diff id={e.item_id} path={e.path} label="对比" />
                       </div>
                     )}
                   </TableCell>
