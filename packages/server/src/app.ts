@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { ensureMetaSchema, initStateDb, resolveDataDir, withMetaDb } from './db/database.js';
+import { ensureMetaSchema, initStateDb, resolveDataDir, withMetaDb, withStateDb } from './db/database.js';
+import { getScopesAndMeta } from './db/queries.js';
 import { registerApiRoutes } from './routes/api.js';
 import { SseHub } from './services/sse-hub.js';
 import { LiveWatcherService } from './services/watcher.js';
@@ -40,12 +41,18 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
   ensureMetaSchema(metaDbPath);
 
   const hub = new SseHub();
-  const initialNodes = withMetaDb(metaDbPath, (db) => {
-    const row = db.prepare("SELECT value FROM meta_info WHERE key='total_nodes'").get();
-    const parsed = Number(row?.value);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    return Number(db.prepare('SELECT count(*) n FROM items').get()?.n ?? 0);
-  });
+  const initialNodes = withMetaDb(metaDbPath, (metaDb) =>
+    withStateDb(
+      stateDbPath,
+      (stateDb) => {
+        const { meta } = getScopesAndMeta(metaDb, stateDb);
+        const parsed = Number(meta.total_nodes);
+        if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+        return Number(metaDb.prepare('SELECT count(*) n FROM items').get()?.n ?? 0);
+      },
+      true,
+    ),
+  );
   hub.setIndexedNodes(initialNodes);
 
   const watcher =

@@ -738,6 +738,7 @@ export function SettingsView() {
     if (updateSettings.fulfilled.match(r)) {
       set(undefined);
       d(fetchRoots());
+      d(resetFinder());
       d(toast('配置已保存'));
       return true;
     }

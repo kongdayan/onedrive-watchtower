@@ -10,6 +10,7 @@ import type {
   WatchItem,
   WebhookConfig,
 } from '@watchtower/shared';
+import { removeSourceFromMeta } from '../adapters/common.js';
 import {
   browseLocalPath,
   discoverLocalDriveSources,
@@ -19,6 +20,7 @@ import {
 import { now, openMetaDb, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import {
   deleteWatchItem,
+  getDisabledScopeKeys,
   getDriveSourceStatuses,
   getScopesAndMeta,
   listWatchlist,
@@ -243,19 +245,41 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     const q = stringParam(req.query.q);
     if (!q) return { items: [], truncated: false, elapsed_ms: 0 };
     const limit = intParam(req.query.limit, 120, 1, 500);
-    return withMetaDb(metaDbPath, (metaDb) => searchItems(metaDb, q, limit));
+    return withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => searchItems(metaDb, q, limit, getDisabledScopeKeys(metaDb, stateDb)),
+        true,
+      ),
+    );
   });
 
   app.get<{ Querystring: { hours?: string; limit?: string } }>('/api/recent', (req) => {
     const hours = intParam(req.query.hours, 72, 1, 8760);
     const limit = intParam(req.query.limit, 120, 1, 500);
-    return { items: withMetaDb(metaDbPath, (metaDb) => queryRecentItems(metaDb, hours, limit)) };
+    return {
+      items: withMetaDb(metaDbPath, (metaDb) =>
+        withStateDb(
+          stateDbPath,
+          (stateDb) => queryRecentItems(metaDb, hours, limit, getDisabledScopeKeys(metaDb, stateDb)),
+          true,
+        ),
+      ),
+    };
   });
 
   app.get<{ Querystring: { min_mb?: string; limit?: string } }>('/api/large', (req) => {
     const minMb = intParam(req.query.min_mb, 50, 0, 100_000);
     const limit = intParam(req.query.limit, 120, 1, 500);
-    return { items: withMetaDb(metaDbPath, (metaDb) => queryLargeItems(metaDb, minMb, limit)) };
+    return {
+      items: withMetaDb(metaDbPath, (metaDb) =>
+        withStateDb(
+          stateDbPath,
+          (stateDb) => queryLargeItems(metaDb, minMb, limit, getDisabledScopeKeys(metaDb, stateDb)),
+          true,
+        ),
+      ),
+    };
   });
 
   app.get('/api/watchlist', () => {
@@ -856,7 +880,33 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
 
   app.put<{ Body: Partial<AppSettings> }>('/api/settings', async (req) => {
     const patch = req.body ?? {};
-    const updated = withStateDb(stateDbPath, (stateDb) => saveSettings(stateDb, patch));
+    const { previous, updated } = withStateDb(stateDbPath, (stateDb) => {
+      const prev = loadSettings(stateDb);
+      const next = saveSettings(stateDb, patch);
+      return { previous: prev, updated: next };
+    });
+    if (patch.driveSources !== undefined) {
+      const nextIds = new Set(updated.driveSources.map((s) => s.id));
+      for (const old of previous.driveSources) {
+        if (!nextIds.has(old.id)) {
+          try {
+            removeSourceFromMeta(metaDbPath, old.id);
+          } catch {
+            /* Best-effort cleanup of deleted drive source rows. */
+          }
+        }
+      }
+      const rootsData = withMetaDb(metaDbPath, (metaDb) =>
+        withStateDb(stateDbPath, (stateDb) => getScopesAndMeta(metaDb, stateDb), true),
+      );
+      const activeNodes = Number(rootsData.meta.total_nodes) || 0;
+      hub.setIndexedNodes(activeNodes);
+      hub.broadcast('snapshot_rebuilt', {
+        total_nodes: activeNodes,
+        duration_ms: 0,
+        scopes: rootsData.scopes,
+      });
+    }
     if (ctx.watcher && (patch.driveSources !== undefined || patch.teams !== undefined)) {
       await ctx.watcher.restart(updated);
     }

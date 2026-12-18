@@ -16,6 +16,7 @@ import {
 } from '../src/db/database.js';
 import {
   deleteWatchItem,
+  getDisabledScopeKeys,
   getDriveSourceStatuses,
   getScopesAndMeta,
   listWatchlist,
@@ -805,5 +806,23 @@ it('syncs individual cloud drives independently, queries drive roots, and serves
     // Cross-drive Tag virtual drive returns BOTH folders together
     const tagDrive = queryChildren(m, s, { parentId: -1, tag: '研究' });
     expect(tagDrive.items.map((i) => i.name).sort()).toEqual(['Alpha', 'Obsidian']);
+
+    // Temporarily disabling Drive B hides it from active scopes, children, search, and tag drive
+    saveSettings(s, { driveSources: [srcA, { ...srcB, enabled: false }] });
+    expect(getScopesAndMeta(m, s).scopes.map((sc) => sc.display_name).sort()).toEqual([
+      'Alpha',
+      'Beta',
+    ]);
+    expect(queryChildren(m, s, { parentId: 0, sourceId: 'driveB' }).items).toEqual([]);
+    expect(queryChildren(m, s, { parentId: -1, tag: '研究' }).items.map((i) => i.name)).toEqual([
+      'Alpha',
+    ]);
+    const disabledScopes = getDisabledScopeKeys(m, s);
+    expect(searchItems(m, 'note.md', 20, disabledScopes).items).toEqual([]);
+    // Settings status card still remembers Drive B's cached counts so re-enabling is instant
+    expect(getDriveSourceStatuses(m, s).find((st) => st.source_id === 'driveB')).toMatchObject({
+      enabled: false,
+      scope_count: 1,
+    });
   });
 });

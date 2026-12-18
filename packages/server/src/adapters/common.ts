@@ -205,6 +205,42 @@ export function publishSingleSource(file: string, source: DriveSourceConfig, sca
     false,
   );
 }
+
+/**
+ * Removes all scopes, items, and metadata owned by a deleted drive source from metaDb.
+ */
+export function removeSourceFromMeta(file: string, sourceId: string) {
+  if (!existsSync(file)) return;
+  withMetaDb(
+    file,
+    (db) =>
+      transaction(db, () => {
+        const owned = rows<{ sk: string }>(
+          db,
+          "SELECT substr(key, 8) AS sk FROM meta_info WHERE key LIKE 'source:%' AND value=?",
+          sourceId,
+        ).map((r) => r.sk);
+        const delItems = db.prepare('DELETE FROM items WHERE scope_key=?');
+        const delScope = db.prepare('DELETE FROM scopes WHERE scope_key=?');
+        const delInfo = db.prepare('DELETE FROM meta_info WHERE key=?');
+        for (const sk of owned) {
+          delItems.run(sk);
+          delScope.run(sk);
+          delInfo.run('source:' + sk);
+        }
+        delInfo.run('cursor:' + sourceId);
+        delInfo.run('synced_at:' + sourceId);
+        delInfo.run('nodes:' + sourceId);
+        delInfo.run('source_label:' + sourceId);
+        const total_nodes = count(db, 'SELECT count(*) n FROM items');
+        db.prepare('INSERT OR REPLACE INTO meta_info(key,value) VALUES (?,?)').run(
+          'total_nodes',
+          String(total_nodes),
+        );
+      }),
+    false,
+  );
+}
 export abstract class SnapshotAdapter implements DriveAdapter {
   abstract readonly type: DriveAdapter['type'];
   abstract scan(source: DriveSourceConfig): Promise<Scan>;

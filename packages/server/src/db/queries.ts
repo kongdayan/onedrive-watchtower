@@ -54,33 +54,91 @@ function inferSourceId(scopeKey: string, meta: Record<string, string>): string {
   return 'default';
 }
 
-export function getScopesAndMeta(meta: Db, state: Db): Omit<RootsResponse, 'watcher' | 'perf'> {
+function readSavedDriveSources(state: Db) {
+  try {
+    const saved = state.prepare("SELECT value_json FROM app_settings WHERE key='settings'").get();
+    if (!saved || typeof saved.value_json !== 'string') return null;
+    const parsed = JSON.parse(saved.value_json) as { driveSources?: ReturnType<typeof loadSettings>['driveSources'] };
+    return Array.isArray(parsed.driveSources) ? parsed.driveSources : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getDisabledScopeKeys(meta: Db, state: Db): string[] {
+  const driveSources = readSavedDriveSources(state);
+  if (!driveSources?.length) return [];
+  const disabled = new Set(driveSources.filter((s) => !s.enabled).map((s) => s.id));
+  if (!disabled.size) return [];
+  const metaMap = Object.fromEntries(
+    rows<{ key: string; value: string }>(meta, "SELECT key,value FROM meta_info WHERE key LIKE 'source:%'").map(
+      (r) => [r.key, r.value],
+    ),
+  );
+  return rows<{ scope_key: string }>(meta, 'SELECT scope_key FROM scopes')
+    .map((r) => r.scope_key)
+    .filter((sk) => disabled.has(inferSourceId(sk, metaMap)));
+}
+
+function readAllScopesWithSources(meta: Db, state: Db) {
   const metaMap = Object.fromEntries(
     rows<{ key: string; value: string }>(meta, 'SELECT * FROM meta_info').map((r) => [
       r.key,
       r.value,
     ]),
   );
-  let labelBySource = new Map<string, string>();
-  try {
-    const settings = loadSettings(state);
-    labelBySource = new Map(settings.driveSources.map((s) => [s.id, s.label]));
-  } catch {
-    /* Optional fallback when settings table is empty. */
-  }
-  const scopes = rows<ScopeSummary>(meta, 'SELECT * FROM scopes ORDER BY display_name COLLATE NOCASE').map(
-    (s) => {
+  const savedSources = readSavedDriveSources(state);
+  const effectiveSources = savedSources ?? (() => {
+    try {
+      return loadSettings(state).driveSources;
+    } catch {
+      return [];
+    }
+  })();
+  const labelBySource = new Map(effectiveSources.map((s) => [s.id, s.label]));
+  const orderBySource = new Map(effectiveSources.map((s, idx) => [s.id, idx]));
+  const disabledSources = new Set(
+    (savedSources ?? []).filter((s) => !s.enabled).map((s) => s.id),
+  );
+
+  const scopes = rows<ScopeSummary>(meta, 'SELECT * FROM scopes ORDER BY display_name COLLATE NOCASE')
+    .map((s) => {
       const source_id = inferSourceId(s.scope_key, metaMap);
       const source_label =
         labelBySource.get(source_id) ??
         metaMap['source_label:' + source_id] ??
         (source_id === 'default' ? '云盘目录' : source_id);
       return { ...s, source_id, source_label };
-    },
-  );
+    })
+    .sort((a, b) => {
+      const oa = orderBySource.get(a.source_id ?? '') ?? 9999;
+      const ob = orderBySource.get(b.source_id ?? '') ?? 9999;
+      return oa - ob || a.display_name.localeCompare(b.display_name);
+    });
+
+  return { scopes, metaMap, disabledSources };
+}
+
+export function getScopesAndMeta(meta: Db, state: Db): Omit<RootsResponse, 'watcher' | 'perf'> {
+  const { scopes: allScopes, metaMap, disabledSources } = readAllScopesWithSources(meta, state);
+  const scopes = disabledSources.size
+    ? allScopes.filter((s) => !disabledSources.has(s.source_id ?? ''))
+    : allScopes;
+  const metaOut = { ...metaMap };
+  if (disabledSources.size) {
+    const activeScopeKeys = scopes.map((s) => s.scope_key);
+    const activeNodes = activeScopeKeys.length
+      ? count(
+          meta,
+          'SELECT count(*) n FROM items WHERE scope_key IN (SELECT value FROM json_each(?))',
+          JSON.stringify(activeScopeKeys),
+        )
+      : 0;
+    metaOut.total_nodes = String(activeNodes);
+  }
   return {
     scopes,
-    meta: metaMap,
+    meta: metaOut,
     watch_count: count(state, 'SELECT count(*) n FROM watchlist'),
     unread_watched: unreadWatched(state),
     total_updates: count(state, 'SELECT count(*) n FROM update_events'),
@@ -92,7 +150,7 @@ export function getDriveSourceStatuses(
   state: Db,
   watcherStatus?: WatcherStatus,
 ): DriveSourceSyncStatus[] {
-  const { scopes, meta: metaMap } = getScopesAndMeta(meta, state);
+  const { scopes, metaMap } = readAllScopesWithSources(meta, state);
   const settings = loadSettings(state);
   const generatedAt = Number(metaMap.generated_at) || null;
 
@@ -220,6 +278,8 @@ export function queryChildren(
       : 'name COLLATE NOCASE';
   const dir = order?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
 
+  const disabledScopes = getDisabledScopeKeys(meta, state);
+
   // Virtual macOS-style Tag Drive: list all watched folders/files carrying the specified Tag
   if (tag) {
     const list = watches(state);
@@ -231,6 +291,10 @@ export function queryChildren(
     }
     let where = 'id IN (SELECT value FROM json_each(?))';
     const args: SQLInputValue[] = [JSON.stringify(matchedIds)];
+    if (disabledScopes.length) {
+      where += ' AND scope_key NOT IN (SELECT value FROM json_each(?))';
+      args.push(JSON.stringify(disabledScopes));
+    }
     if (filter === 'cloud' || filter === 'cloud_only') where += ' AND is_folder=0 AND materialized=0';
     else if (filter === 'local' || filter === 'downloaded')
       where += ' AND is_folder=0 AND materialized=1';
@@ -254,15 +318,20 @@ export function queryChildren(
 
   let where = 'parent_id=?';
   const args: SQLInputValue[] = [parentId];
+  if (parentId === 0 && disabledScopes.length) {
+    where += ' AND scope_key NOT IN (SELECT value FROM json_each(?))';
+    args.push(JSON.stringify(disabledScopes));
+  }
   if (parentId === 0 && sourceId) {
     const metaMap = Object.fromEntries(
       rows<{ key: string; value: string }>(meta, "SELECT key,value FROM meta_info WHERE key LIKE 'source:%'").map(
         (r) => [r.key, r.value],
       ),
     );
+    const disabledSet = new Set(disabledScopes);
     const ownedScopes = rows<{ scope_key: string }>(meta, 'SELECT scope_key FROM scopes')
       .map((r) => r.scope_key)
-      .filter((sk) => inferSourceId(sk, metaMap) === sourceId);
+      .filter((sk) => !disabledSet.has(sk) && inferSourceId(sk, metaMap) === sourceId);
     if (!ownedScopes.length) {
       return { parent_id: 0, total: 0, offset, has_more: false, items: [] };
     }
@@ -392,13 +461,23 @@ export function queryItemByPath(
   if (!detail) return null;
   return { ...detail, exact };
 }
-export function searchItems(meta: Db, q: string, limit = 100): SearchResponse {
+export function searchItems(
+  meta: Db,
+  q: string,
+  limit = 100,
+  disabledScopes: string[] = [],
+): SearchResponse {
   const start = performance.now();
+  const scopeFilter = disabledScopes.length
+    ? ' AND scope_key NOT IN (SELECT value FROM json_each(?))'
+    : '';
+  const args: SQLInputValue[] = disabledScopes.length
+    ? [q.trim(), JSON.stringify(disabledScopes), limit + 1]
+    : [q.trim(), limit + 1];
   const items = rows<TreeItem>(
     meta,
-    'SELECT * FROM items WHERE instr(lower(name),lower(?))>0 ORDER BY name COLLATE NOCASE,id LIMIT ?',
-    q.trim(),
-    limit + 1,
+    `SELECT * FROM items WHERE instr(lower(name),lower(?))>0${scopeFilter} ORDER BY name COLLATE NOCASE,id LIMIT ?`,
+    ...args,
   );
   return {
     items: paths(meta, items.slice(0, limit)),
@@ -406,25 +485,45 @@ export function searchItems(meta: Db, q: string, limit = 100): SearchResponse {
     elapsed_ms: performance.now() - start,
   };
 }
-export function queryRecentItems(meta: Db, hours: number, limit = 100) {
+export function queryRecentItems(
+  meta: Db,
+  hours: number,
+  limit = 100,
+  disabledScopes: string[] = [],
+) {
+  const scopeFilter = disabledScopes.length
+    ? ' AND scope_key NOT IN (SELECT value FROM json_each(?))'
+    : '';
+  const args: SQLInputValue[] = disabledScopes.length
+    ? [now() - hours * 3600, JSON.stringify(disabledScopes), limit]
+    : [now() - hours * 3600, limit];
   return paths(
     meta,
     rows<TreeItem>(
       meta,
-      'SELECT * FROM items WHERE is_folder=0 AND max(mtime,last_change)>=? ORDER BY last_change DESC,mtime DESC,id DESC LIMIT ?',
-      now() - hours * 3600,
-      limit,
+      `SELECT * FROM items WHERE is_folder=0 AND max(mtime,last_change)>=?${scopeFilter} ORDER BY last_change DESC,mtime DESC,id DESC LIMIT ?`,
+      ...args,
     ),
   );
 }
-export function queryLargeItems(meta: Db, minMb: number, limit = 100) {
+export function queryLargeItems(
+  meta: Db,
+  minMb: number,
+  limit = 100,
+  disabledScopes: string[] = [],
+) {
+  const scopeFilter = disabledScopes.length
+    ? ' AND scope_key NOT IN (SELECT value FROM json_each(?))'
+    : '';
+  const args: SQLInputValue[] = disabledScopes.length
+    ? [minMb * 1048576, JSON.stringify(disabledScopes), limit]
+    : [minMb * 1048576, limit];
   return paths(
     meta,
     rows<TreeItem>(
       meta,
-      'SELECT * FROM items WHERE is_folder=0 AND size>=? ORDER BY size DESC,id DESC LIMIT ?',
-      minMb * 1048576,
-      limit,
+      `SELECT * FROM items WHERE is_folder=0 AND size>=?${scopeFilter} ORDER BY size DESC,id DESC LIMIT ?`,
+      ...args,
     ),
   );
 }
@@ -669,6 +768,14 @@ export function queryInfiniteUpdates(
     hist = ['is_folder=0'];
   const largs: SQLInputValue[] = [],
     hargs: SQLInputValue[] = [];
+  const disabledScopes = getDisabledScopeKeys(meta, state);
+  if (disabledScopes.length) {
+    const jsonDisabled = JSON.stringify(disabledScopes);
+    live.push('scope_key NOT IN (SELECT value FROM json_each(?))');
+    hist.push('scope_key NOT IN (SELECT value FROM json_each(?))');
+    largs.push(jsonDisabled);
+    hargs.push(jsonDisabled);
+  }
   const list = watches(state);
   let cte = '';
   if (watchedOnly || tag) {
