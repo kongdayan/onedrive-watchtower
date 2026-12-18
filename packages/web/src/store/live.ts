@@ -102,6 +102,9 @@ export function connect() {
     d(refreshColumns());
     analytics();
   });
+  listen('teams_updated', () => {
+    d(fetchTeamsMeetings());
+  });
   listen('snapshot_rebuilt', () => {
     pendingTree = undefined;
     d(resetFinder());

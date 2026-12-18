@@ -214,6 +214,14 @@ export interface PerfMetrics {
   last_snapshot_ms: number | null;
   indexed_nodes: number;
   sse_clients: number;
+  storage?: {
+    meta_db_mb: number;
+    state_db_mb: number;
+    total_db_mb: number;
+    update_events_rows: number;
+    diff_cache_rows: number;
+    teams_meetings_rows: number;
+  };
 }
 
 export interface RootsResponse {

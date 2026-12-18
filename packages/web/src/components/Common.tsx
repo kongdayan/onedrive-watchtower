@@ -13,6 +13,7 @@ import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { openDiff, openPreview, toast } from '@/store/appSlice';
 import { jumpToItem } from '@/store/finderSlice';
+import { cn } from '@/lib/utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
@@ -32,18 +33,20 @@ export function Choice({
   width?: string;
 }) {
   return (
-    <Select value={'v' + value} onValueChange={(v) => onChange(v.slice(1))}>
-      <SelectTrigger aria-label={label} className={width}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map(([v, t]) => (
-          <SelectItem key={v} value={'v' + v}>
-            {t}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className={cn('relative shrink-0', width)}>
+      <Select value={'v' + value} onValueChange={(v) => onChange(v.slice(1))}>
+        <SelectTrigger aria-label={label} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(([v, t]) => (
+            <SelectItem key={v} value={'v' + v}>
+              {t}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 export function Toggle({

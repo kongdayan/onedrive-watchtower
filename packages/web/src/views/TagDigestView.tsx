@@ -141,7 +141,7 @@ export function TagDigestView() {
   return (
     <div className="page">
       <h2>按 Tag 生成周报 / 晨会简报</h2>
-      <div className="grid items-start gap-5 xl:grid-cols-[330px_minmax(0,1fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
         <Card className="space-y-5 p-5">
           <Segments
             value={days}

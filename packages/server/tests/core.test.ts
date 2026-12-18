@@ -9,6 +9,7 @@ import type { DriveSourceConfig, WatchItem } from '@watchtower/shared';
 import {
   ensureMetaSchema,
   initStateDb,
+  pruneStateDb,
   type openMetaDb,
   withMetaDb,
   withStateDb,
@@ -646,4 +647,37 @@ it('suppresses hydration/eviction metadata noise (0x104/0x004) while silently sy
   // Full snapshot rebuild must preserve last substantive action (内容变更) despite trailing 0x004/0x104 rows
   await adapter.buildSnapshot(source, meta);
   expect(read((m, s) => queryItemDetail(m, s, 11)?.item.last_action)).toBe('内容变更');
+});
+
+it('prunes aged update_events and caps LRU doc_diff_cache without touching unread watched alerts', () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  withStateDb(state, (s) => {
+    // 1 old unwatched event (should be pruned), 1 old unread watched alert (must be kept), 1 fresh event (must be kept)
+    s.prepare(
+      `INSERT INTO update_events(event_key,name,path,is_watched,is_read,synced_at,received_at) VALUES
+       ('old-unwatched','a.txt','/a.txt',0,0,?,?),
+       ('old-unread','b.txt','/b.txt',1,0,?,?),
+       ('fresh','c.txt','/c.txt',0,0,?,?)`,
+    ).run(
+      nowSec - 120 * 86400,
+      nowSec - 120 * 86400,
+      nowSec - 120 * 86400,
+      nowSec - 120 * 86400,
+      nowSec - 60,
+      nowSec - 60,
+    );
+    for (let i = 1; i <= 5; i++) {
+      s.prepare('INSERT INTO doc_diff_cache VALUES (?, ?, ?)').run(i, '{}', nowSec + i);
+    }
+    const res = pruneStateDb(s, { maxEventAgeDays: 90, maxEventRows: 100, maxDiffCacheRows: 2 });
+    expect(res).toEqual({ prunedEvents: 1, prunedDiffs: 3 });
+    expect(s.prepare('SELECT event_key FROM update_events ORDER BY id').all()).toEqual([
+      { event_key: 'old-unread' },
+      { event_key: 'fresh' },
+    ]);
+    expect(s.prepare('SELECT item_id FROM doc_diff_cache ORDER BY item_id').all()).toEqual([
+      { item_id: 4 },
+      { item_id: 5 },
+    ]);
+  });
 });

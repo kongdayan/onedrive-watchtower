@@ -334,7 +334,7 @@ export function SettingsView() {
 
   return (
     <form
-      className="page max-w-6xl pt-0 xl:pt-0"
+      className="page relative max-w-5xl pb-10 pt-0 xl:pt-0"
       onSubmit={async (e) => {
         e.preventDefault();
         const r = await d(updateSettings(config));
@@ -762,31 +762,49 @@ export function SettingsView() {
             </Badge>
           </div>
           {perf && (
-            <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3.5 text-xs sm:grid-cols-5">
-              <div>
-                <p className="sub">查询 P50 / P95</p>
-                <b className="mt-1 block">
-                  {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
-                </b>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
+                <div>
+                  <p className="sub">查询 P50 / P95</p>
+                  <b className="mt-1 block">
+                    {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
+                  </b>
+                </div>
+                <div>
+                  <p className="sub">索引节点</p>
+                  <b className="mt-1 block">{formatCount(perf.indexed_nodes)}</b>
+                </div>
+                <div>
+                  <p className="sub">本地 DB 占用</p>
+                  <b className="mt-1 block">
+                    {perf.storage ? `${perf.storage.total_db_mb.toFixed(1)} MB` : '—'}
+                  </b>
+                </div>
+                <div>
+                  <p className="sub">内存占用 (RSS)</p>
+                  <b className="mt-1 block">{perf.rss_mb.toFixed(1)} MB</b>
+                </div>
+                <div>
+                  <p className="sub">运行时长</p>
+                  <b className="mt-1 block">
+                    {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
+                  </b>
+                </div>
+                <div>
+                  <p className="sub">SSE 客户端</p>
+                  <b className="mt-1 block">{perf.sse_clients}</b>
+                </div>
               </div>
-              <div>
-                <p className="sub">索引节点</p>
-                <b className="mt-1 block">{formatCount(perf.indexed_nodes)}</b>
-              </div>
-              <div>
-                <p className="sub">内存占用 (RSS)</p>
-                <b className="mt-1 block">{perf.rss_mb.toFixed(1)} MB</b>
-              </div>
-              <div>
-                <p className="sub">运行时长</p>
-                <b className="mt-1 block">
-                  {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
-                </b>
-              </div>
-              <div>
-                <p className="sub">SSE 客户端</p>
-                <b className="mt-1 block">{perf.sse_clients}</b>
-              </div>
+              {perf.storage && (
+                <p className="sub">
+                  目录索引库 {perf.storage.meta_db_mb.toFixed(1)} MB · 状态与缓存库{' '}
+                  {perf.storage.state_db_mb.toFixed(1)} MB（事件流水{' '}
+                  {formatCount(perf.storage.update_events_rows)} 条、Diff 缓存{' '}
+                  {formatCount(perf.storage.diff_cache_rows)} 份、Teams 会议{' '}
+                  {formatCount(perf.storage.teams_meetings_rows)} 场）。后台每 6 小时自动修剪超过
+                  90 天 / 5 万条的历史流水与超过 200 份的 Diff 缓存，防止本地库无限增长。
+                </p>
+              )}
             </div>
           )}
           <div className="heading">

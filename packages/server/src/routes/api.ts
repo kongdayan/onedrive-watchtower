@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import type {
   AppSettings,
@@ -92,6 +93,49 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
   const { stateDbPath, metaDbPath, hub } = ctx;
   let rebuilding = false;
 
+  const fileSizeMb = (p: string): number => {
+    let bytes = 0;
+    for (const candidate of [p, `${p}-wal`, `${p}-shm`]) {
+      const st = statSync(candidate, { throwIfNoEntry: false });
+      if (st) bytes += st.size;
+    }
+    return Math.round((bytes / (1024 * 1024)) * 100) / 100;
+  };
+
+  const getPerfWithStorage = (indexedNodes?: number) => {
+    const base = hub.getPerfMetrics(indexedNodes);
+    try {
+      const meta_db_mb = fileSizeMb(metaDbPath);
+      const state_db_mb = fileSizeMb(stateDbPath);
+      const counts = withStateDb(
+        stateDbPath,
+        (stateDb) => ({
+          update_events_rows: Number(
+            stateDb.prepare('SELECT count(*) n FROM update_events').get()?.n ?? 0,
+          ),
+          diff_cache_rows: Number(
+            stateDb.prepare('SELECT count(*) n FROM doc_diff_cache').get()?.n ?? 0,
+          ),
+          teams_meetings_rows: Number(
+            stateDb.prepare('SELECT count(*) n FROM teams_meetings').get()?.n ?? 0,
+          ),
+        }),
+        true,
+      );
+      return {
+        ...base,
+        storage: {
+          meta_db_mb,
+          state_db_mb,
+          total_db_mb: Math.round((meta_db_mb + state_db_mb) * 100) / 100,
+          ...counts,
+        },
+      };
+    } catch {
+      return base;
+    }
+  };
+
   app.get('/api/health', () => ({
     ok: true,
     uptime_sec: Math.floor(process.uptime()),
@@ -107,7 +151,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     return {
       ...data,
       watcher: hub.getWatcherStatus(),
-      perf: hub.getPerfMetrics(Number.isFinite(totalNodes) ? totalNodes : undefined),
+      perf: getPerfWithStorage(Number.isFinite(totalNodes) ? totalNodes : undefined),
     };
   });
 
@@ -315,7 +359,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
 
   app.get('/api/watcher/status', () => hub.getWatcherStatus());
 
-  app.get('/api/perf', () => hub.getPerfMetrics());
+  app.get('/api/perf', () => getPerfWithStorage());
 
   app.get('/api/events', (req, reply) => {
     reply.hijack();
@@ -769,7 +813,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
   app.put<{ Body: Partial<AppSettings> }>('/api/settings', async (req) => {
     const patch = req.body ?? {};
     const updated = withStateDb(stateDbPath, (stateDb) => saveSettings(stateDb, patch));
-    if (ctx.watcher && patch.driveSources !== undefined) {
+    if (ctx.watcher && (patch.driveSources !== undefined || patch.teams !== undefined)) {
       await ctx.watcher.restart(updated);
     }
     return updated;

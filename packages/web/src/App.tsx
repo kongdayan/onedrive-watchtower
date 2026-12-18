@@ -45,7 +45,16 @@ const pages = {
 } as const;
 export function App() {
   const d = useAppDispatch();
-  const [collapsed, set] = useState(false);
+  const [collapsed, set] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 1024,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const onChange = (e: MediaQueryListEvent) => set(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const { activeView, scopes, watcher, sseConnected, perf, unreadWatched } = useAppSelector(
     (s) => s.app,
   );
@@ -80,10 +89,10 @@ export function App() {
     return () => window.removeEventListener('keydown', key);
   });
   return (
-    <div className="flex h-dvh overflow-hidden text-[13px] tabular-nums">
+    <div className="fixed inset-0 flex overflow-hidden bg-background text-[13px] tabular-nums">
       <aside
         className={cn(
-          'flex shrink-0 flex-col border-r bg-muted/50 px-2.5 py-3',
+          'flex h-full min-h-0 shrink-0 flex-col border-r bg-muted/50 px-2.5 py-3 transition-[width] duration-150',
           collapsed ? 'w-16' : 'w-56',
         )}
       >
@@ -187,21 +196,22 @@ export function App() {
           </Card>
         )}
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 xl:px-6">
+      <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b bg-card px-4 xl:gap-3 xl:px-6">
           <Button variant="ghost" size="icon" aria-label="切换导航" onClick={() => set(!collapsed)}>
             <PanelLeft />
           </Button>
           <Separator orientation="vertical" className="h-4" />
-          <h1 className="whitespace-nowrap text-sm font-semibold">{title}</h1>
+          <h1 className="truncate whitespace-nowrap text-sm font-semibold">{title}</h1>
           <Button
             size="sm"
             variant="outline"
             onClick={search}
-            className="mx-auto w-48 justify-start bg-background text-muted-foreground xl:w-72"
+            className="mx-auto w-36 justify-start bg-background text-muted-foreground sm:w-52 lg:w-72 xl:w-80"
           >
             <Search />
-            搜索云盘文件<kbd className="ml-auto">⌘ K</kbd>
+            <span className="truncate">搜索云盘文件</span>
+            <kbd className="ml-auto hidden sm:inline">⌘ K</kbd>
           </Button>
           <Badge
             title={'SSE ' + (sseConnected ? '已连接' : '断开')}
@@ -212,7 +222,10 @@ export function App() {
           </Badge>
           <Notifications />
         </header>
-        <div key={activeView} className="min-h-0 flex-1 overflow-auto">
+        <div
+          key={activeView}
+          className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
+        >
           <Page />
         </div>
       </main>

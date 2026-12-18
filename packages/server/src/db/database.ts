@@ -138,6 +138,58 @@ export function initStateDb(file: string) {
     }),
   );
 }
+
+/**
+ * Keeps local state DB bounded over long-term use by pruning old event history
+ * (>90 days or >50,000 rows) and capping LRU document diff cache to 200 entries.
+ */
+export function pruneStateDb(
+  db: DatabaseSync,
+  options: { maxEventAgeDays?: number; maxEventRows?: number; maxDiffCacheRows?: number } = {},
+): { prunedEvents: number; prunedDiffs: number } {
+  const maxAgeDays = options.maxEventAgeDays ?? 90;
+  const maxRows = options.maxEventRows ?? 50_000;
+  const maxDiffs = options.maxDiffCacheRows ?? 200;
+  const cutoff = now() - maxAgeDays * 86400;
+
+  let prunedEvents = Number(
+    db
+      .prepare(
+        `DELETE FROM update_events
+         WHERE (is_watched = 0 OR is_read = 1)
+           AND received_at > 0
+           AND received_at < ?`,
+      )
+      .run(cutoff).changes,
+  );
+
+  const totalEvents = count(db, 'SELECT count(*) n FROM update_events');
+  if (totalEvents > maxRows) {
+    prunedEvents += Number(
+      db
+        .prepare(
+          `DELETE FROM update_events
+           WHERE id NOT IN (
+             SELECT id FROM update_events ORDER BY synced_at DESC, id DESC LIMIT ?
+           )`,
+        )
+        .run(maxRows).changes,
+    );
+  }
+
+  const prunedDiffs = Number(
+    db
+      .prepare(
+        `DELETE FROM doc_diff_cache
+         WHERE item_id NOT IN (
+           SELECT item_id FROM doc_diff_cache ORDER BY analyzed_at DESC LIMIT ?
+         )`,
+      )
+      .run(maxDiffs).changes,
+  );
+
+  return { prunedEvents, prunedDiffs };
+}
 export function ensureMetaSchema(file: string) {
   withMetaDb(
     file,

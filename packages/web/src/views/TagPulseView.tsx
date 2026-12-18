@@ -243,7 +243,7 @@ export function TagPulseView() {
                 <h3 className="mb-3">
                   按 Tag 查看 <span className="sub">{data.tags.length}</span>
                 </h3>
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,350px),1fr))] gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
                   {data.tags.map((t) => (
                     <TagPulseCard item={t} days={days} key={t.tag} />
                   ))}
@@ -272,7 +272,7 @@ export function TagPulseView() {
                 <Card className="divide-y">
                   {data.hotspots.map((f) => (
                     <div
-                      className="grid grid-cols-[minmax(0,2fr)_auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-4 px-5 py-3.5"
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 lg:grid lg:grid-cols-[minmax(0,2fr)_auto_minmax(0,1fr)_minmax(0,1fr)_auto] lg:gap-4"
                       key={f.item_id}
                     >
                       <div className="truncate" title={f.path}>

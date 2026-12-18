@@ -25,6 +25,7 @@ interface Events {
   watchlist_changed: { watch_count?: number; item_id?: number; changed_at?: number };
   unread_changed: { unread_watched: number };
   snapshot_rebuilt: { total_nodes: number; duration_ms: number; scopes: ScopeSummary[] };
+  teams_updated: { total: number; last_scanned_at: number | null };
 }
 export class SseHub {
   private clients = new Set<ServerResponse>();
