@@ -45,6 +45,13 @@ export interface WebhookConfig {
   provider: 'feishu' | 'teams' | 'generic';
 }
 
+export interface SharePointAuthConfig {
+  enabled: boolean;
+  authMode: 'cookie' | 'bearer';
+  /** User-supplied SharePoint Cookie header (FedAuth/rtFa) or OAuth Bearer token */
+  credential: string;
+}
+
 export interface AppSettings {
   driveSources: DriveSourceConfig[];
   defaultSilentDays: number;
@@ -54,6 +61,7 @@ export interface AppSettings {
   autoEvictAfterDiff: boolean;
   llm: LlmConfig;
   webhook: WebhookConfig;
+  sharepoint?: SharePointAuthConfig;
 }
 
 export interface ScopeSummary {
@@ -377,6 +385,26 @@ export interface PreviewSheet {
   truncated: boolean;
 }
 
+export interface CloudFileVersion {
+  id: string;
+  version_label: string;
+  is_current: boolean;
+  created_at: number;
+  size: number;
+  modified_by: string;
+  comment: string;
+  url?: string;
+}
+
+export interface CloudVersionsResponse {
+  supported: boolean;
+  configured: boolean;
+  site_url: string;
+  file_guid: string;
+  versions: CloudFileVersion[];
+  error?: string;
+}
+
 export interface DocDiffResult {
   item_id: number;
   name: string;
@@ -385,6 +413,10 @@ export interface DocDiffResult {
   size: number;
   modified_by: string;
   analyzed_at: number;
+  source?: 'local' | 'sharepoint';
+  left_version_label?: string;
+  right_version_label?: string;
+  available_versions?: CloudFileVersion[];
   previous_analyzed_at?: number | null;
   previous_modified_by?: string;
   has_previous_snapshot: boolean;

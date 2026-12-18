@@ -28,8 +28,11 @@ export interface SplitDiffViewerProps {
   newText?: string;
   leftMeta?: string;
   rightMeta?: string;
+  leftVersionLabel?: string;
+  rightVersionLabel?: string;
   analyzedAt?: number;
   previousAnalyzedAt?: number | null;
+  onConfigureSharePoint?: () => void;
 }
 
 function renderHighlightedText(text: string, query: string, markClass: string) {
@@ -163,8 +166,11 @@ export function SplitDiffViewer({
   newText,
   leftMeta,
   rightMeta,
+  leftVersionLabel,
+  rightVersionLabel,
   analyzedAt,
   previousAnalyzedAt,
+  onConfigureSharePoint,
 }: SplitDiffViewerProps) {
   const [layout, setLayout] = useState<'split' | 'unified'>('split');
   const [fullContext, setFullContext] = useState(false);
@@ -270,9 +276,9 @@ export function SplitDiffViewer({
   const leftHeader = customMode
     ? '左侧：自定义粘贴文本'
     : hasPreviousSnapshot
-      ? `旧版本快照${previousAnalyzedAt ? ` · ${formatTimestamp(previousAnalyzedAt)}` : ''}${leftMeta ? ` · ${leftMeta}` : ''}`
+      ? `${leftVersionLabel ? `旧版 ${leftVersionLabel}` : '旧版本快照'}${previousAnalyzedAt ? ` · ${formatTimestamp(previousAnalyzedAt)}` : ''}${leftMeta ? ` · ${leftMeta}` : ''}`
       : '旧版本快照（尚未建立上一版）';
-  const rightHeader = `最新版本 · ${fileName}${analyzedAt ? ` · ${formatTimestamp(analyzedAt)}` : ''}${rightMeta ? ` · ${rightMeta}` : ''}`;
+  const rightHeader = `${rightVersionLabel ? `新版 ${rightVersionLabel}` : '最新版本'} · ${fileName}${analyzedAt ? ` · ${formatTimestamp(analyzedAt)}` : ''}${rightMeta ? ` · ${rightMeta}` : ''}`;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -416,8 +422,21 @@ export function SplitDiffViewer({
 
       {/* Baseline hint when no previous snapshot */}
       {!hasPreviousSnapshot && !customMode && (
-        <div className="shrink-0 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-          当前文件是<b>首次建立对比基线</b>，右侧展示当前提取到的完整内容。下次该文件发生修改后，此处将自动呈现旧版 vs 新版的左右红绿行级差异；你也可以点击上方「自定义左侧对比」立刻与任意文本对照。
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+          <span>
+            当前文件无本地旧版快照，右侧展示最新正文。启用 <b>SharePoint 云端历史版本</b>{' '}
+            后可直接拉取云端上一版 <code>v(N-1)</code> 实时左右对比，无需提前建基线。
+          </span>
+          {onConfigureSharePoint && (
+            <Button
+              size="xs"
+              variant="outline"
+              className="h-7 shrink-0 whitespace-nowrap"
+              onClick={onConfigureSharePoint}
+            >
+              前往配置 SharePoint 历史版本
+            </Button>
+          )}
         </div>
       )}
 

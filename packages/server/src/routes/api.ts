@@ -1,5 +1,11 @@
 import type { FastifyInstance } from 'fastify';
-import type { AppSettings, DigestRequest, WatchItem } from '@watchtower/shared';
+import type {
+  AppSettings,
+  CloudVersionsResponse,
+  DigestRequest,
+  SharePointAuthConfig,
+  WatchItem,
+} from '@watchtower/shared';
 import { discoverLocalDriveSources } from '../adapters/discovery.js';
 import { now, openStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import {
@@ -19,12 +25,18 @@ import {
 import { computeTagPulse, computeTeamFocusMatrix } from '../services/analytics.js';
 import {
   analyzeDocumentDiff,
+  analyzeSharePointVersionDiff,
   getCachedDiffResult,
   isDiffSupported,
   previewDocument,
 } from '../services/diff-engine.js';
 import { generateTagDigest, sendDigestWebhook } from '../services/digest.js';
 import { loadSettings, saveSettings } from '../services/settings.js';
+import {
+  extractSharePointGuid,
+  listSharePointVersions,
+  testSharePointConnection,
+} from '../services/sharepoint.js';
 import { rebuildSnapshotFromSettings } from '../services/snapshot.js';
 import type { SseHub } from '../services/sse-hub.js';
 import { ingestPushEvents, type PushEvent } from '../services/tree-sync.js';
@@ -382,6 +394,17 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
           const snap = stateDb
             .prepare('SELECT updated_at, modified_by FROM doc_snapshots WHERE item_id=?')
             .get(itemId);
+          const scopeRow = metaDb
+            .prepare('SELECT web_url FROM scopes WHERE scope_key=?')
+            .get(detail.item.scope_key);
+          const siteUrl = typeof scopeRow?.web_url === 'string' ? scopeRow.web_url : '';
+          const fileGuid = extractSharePointGuid(detail.item.etag);
+          const spReady = Boolean(
+            settings.sharepoint?.enabled &&
+              settings.sharepoint.credential.trim() &&
+              siteUrl &&
+              fileGuid,
+          );
           return {
             result,
             supported: support.supported,
@@ -398,6 +421,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
             },
             has_snapshot: Boolean(snap),
             snapshot_updated_at: typeof snap?.updated_at === 'number' ? snap.updated_at : null,
+            sharepoint_ready: spReady,
+            sharepoint_site_url: siteUrl || undefined,
           };
         },
         true,
@@ -405,6 +430,68 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     );
     if (!data) return reply.code(404).send({ message: '未找到指定文件' });
     return data;
+  });
+
+  app.get<{ Params: { itemId: string } }>('/api/diff/:itemId/versions', async (req, reply) => {
+    const itemId = positiveInt(req.params.itemId);
+    if (!itemId) return reply.code(400).send({ message: '无效的文件 ID' });
+    const prepared = withMetaDb(metaDbPath, (metaDb) =>
+      withStateDb(
+        stateDbPath,
+        (stateDb) => {
+          const detail = queryItemDetail(metaDb, stateDb, itemId);
+          if (!detail) return null;
+          const settings = loadSettings(stateDb);
+          const scopeRow = metaDb
+            .prepare('SELECT web_url FROM scopes WHERE scope_key=?')
+            .get(detail.item.scope_key);
+          const siteUrl = typeof scopeRow?.web_url === 'string' ? scopeRow.web_url : '';
+          const guid = extractSharePointGuid(detail.item.etag) ?? '';
+          return { item: detail.item, settings, siteUrl, guid };
+        },
+        true,
+      ),
+    );
+    if (!prepared) return reply.code(404).send({ message: '未找到指定文件' });
+    const configured = Boolean(
+      prepared.settings.sharepoint?.enabled && prepared.settings.sharepoint.credential.trim(),
+    );
+    const supported = Boolean(!prepared.item.is_folder && prepared.siteUrl && prepared.guid);
+    if (!supported || !configured || !prepared.settings.sharepoint) {
+      const empty: CloudVersionsResponse = {
+        supported,
+        configured,
+        site_url: prepared.siteUrl,
+        file_guid: prepared.guid,
+        versions: [],
+      };
+      return empty;
+    }
+    try {
+      const versions = await listSharePointVersions(
+        prepared.siteUrl,
+        prepared.guid,
+        prepared.settings.sharepoint,
+      );
+      const response: CloudVersionsResponse = {
+        supported: true,
+        configured: true,
+        site_url: prepared.siteUrl,
+        file_guid: prepared.guid,
+        versions,
+      };
+      return response;
+    } catch (error) {
+      const response: CloudVersionsResponse = {
+        supported: true,
+        configured: true,
+        site_url: prepared.siteUrl,
+        file_guid: prepared.guid,
+        versions: [],
+        error: errorMessage(error, '拉取 SharePoint 历史版本失败'),
+      };
+      return response;
+    }
   });
 
   app.post<{ Params: { itemId: string } }>('/api/preview/:itemId', async (req, reply) => {
@@ -450,7 +537,10 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     }
   });
 
-  app.post<{ Params: { itemId: string } }>('/api/diff/:itemId/analyze', async (req, reply) => {
+  app.post<{
+    Params: { itemId: string };
+    Body?: { mode?: 'auto' | 'sharepoint' | 'local'; base_version_id?: string; target_version_id?: string };
+  }>('/api/diff/:itemId/analyze', async (req, reply) => {
     const itemId = positiveInt(req.params.itemId);
     if (!itemId) return reply.code(400).send({ message: '无效的文件 ID' });
     const prepared = withMetaDb(metaDbPath, (metaDb) =>
@@ -461,7 +551,12 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
           if (!detail) return null;
           const settings = loadSettings(stateDb);
           const localFilePath = resolveLocalFilePath(settings, metaDb, itemId);
-          return { item: detail.item, settings, localFilePath };
+          const scopeRow = metaDb
+            .prepare('SELECT web_url FROM scopes WHERE scope_key=?')
+            .get(detail.item.scope_key);
+          const siteUrl = typeof scopeRow?.web_url === 'string' ? scopeRow.web_url : '';
+          const guid = extractSharePointGuid(detail.item.etag);
+          return { item: detail.item, settings, localFilePath, siteUrl, guid };
         },
         true,
       ),
@@ -470,23 +565,52 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (prepared.item.is_folder) {
       return reply.code(400).send({ message: '文件夹不支持正文内容对比' });
     }
+    const mode = req.body?.mode ?? 'auto';
+    const baseVersionId = stringParam(req.body?.base_version_id) || undefined;
+    const targetVersionId = stringParam(req.body?.target_version_id) || undefined;
+    const canSharePoint = Boolean(
+      prepared.settings.sharepoint?.enabled &&
+        prepared.settings.sharepoint.credential.trim() &&
+        prepared.siteUrl &&
+        prepared.guid,
+    );
+    const useSharePoint =
+      mode === 'sharepoint' ||
+      Boolean(baseVersionId || targetVersionId) ||
+      (mode === 'auto' && canSharePoint);
+
+    const diffItem = {
+      id: prepared.item.id,
+      name: prepared.item.name,
+      path: prepared.item.path ?? '/' + prepared.item.name,
+      ext: prepared.item.ext,
+      size: prepared.item.size,
+      modified_by: prepared.item.modified_by,
+      content_hash: prepared.item.content_hash,
+    };
+
     const stateDb = openStateDb(stateDbPath, false);
     try {
-      const result = await analyzeDocumentDiff({
+      if (useSharePoint) {
+        if (!prepared.siteUrl || !prepared.guid) {
+          return reply.code(400).send({ message: '当前文件缺少 SharePoint 站点地址或唯一 ID' });
+        }
+        return await analyzeSharePointVersionDiff({
+          stateDb,
+          item: diffItem,
+          siteUrl: prepared.siteUrl,
+          guid: prepared.guid,
+          settings: prepared.settings,
+          baseVersionId,
+          targetVersionId,
+        });
+      }
+      return await analyzeDocumentDiff({
         stateDb,
-        item: {
-          id: prepared.item.id,
-          name: prepared.item.name,
-          path: prepared.item.path ?? '/' + prepared.item.name,
-          ext: prepared.item.ext,
-          size: prepared.item.size,
-          modified_by: prepared.item.modified_by,
-          content_hash: prepared.item.content_hash,
-        },
+        item: diffItem,
         localFilePath: prepared.localFilePath,
         settings: prepared.settings,
       });
-      return result;
     } catch (error) {
       return reply.code(400).send({ message: errorMessage(error, '正文内容分析失败') });
     } finally {
@@ -538,6 +662,33 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
   app.get('/api/settings/discover', () => ({
     sources: discoverLocalDriveSources(),
   }));
+
+  app.post<{ Body?: { siteUrl?: string; sharepoint?: Partial<SharePointAuthConfig> } }>(
+    '/api/settings/sharepoint/test',
+    async (req, reply) => {
+      const saved = withStateDb(stateDbPath, loadSettings, true);
+      const sp: SharePointAuthConfig = {
+        enabled: true,
+        authMode: req.body?.sharepoint?.authMode ?? saved.sharepoint?.authMode ?? 'cookie',
+        credential: req.body?.sharepoint?.credential ?? saved.sharepoint?.credential ?? '',
+      };
+      let siteUrl = stringParam(req.body?.siteUrl);
+      if (!siteUrl) {
+        siteUrl = withMetaDb(metaDbPath, (metaDb) => {
+          const row = metaDb
+            .prepare("SELECT web_url FROM scopes WHERE web_url LIKE 'https://%' LIMIT 1")
+            .get();
+          return typeof row?.web_url === 'string' ? row.web_url : '';
+        });
+      }
+      if (!siteUrl) {
+        return reply
+          .code(400)
+          .send({ ok: false, message: '未检测到 SharePoint 站点地址，请先构建 OneDrive 目录快照' });
+      }
+      return testSharePointConnection(siteUrl, sp);
+    },
+  );
 
   app.post('/api/snapshot/rebuild', async (_req, reply) => {
     if (rebuilding) {

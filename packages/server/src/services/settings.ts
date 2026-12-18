@@ -13,6 +13,7 @@ function base(): AppSettings {
     autoEvictAfterDiff: true,
     llm: { enabled: false, baseUrl: '', model: '', apiKey: '' },
     webhook: { enabled: false, url: '', provider: 'generic' },
+    sharepoint: { enabled: false, authMode: 'cookie', credential: '' },
   };
 }
 export function getDefaultSettings(): AppSettings {
@@ -41,9 +42,10 @@ export function getDefaultSettings(): AppSettings {
     ),
   };
 }
-type SettingsPatch = Partial<Omit<AppSettings, 'llm' | 'webhook'>> & {
+type SettingsPatch = Partial<Omit<AppSettings, 'llm' | 'webhook' | 'sharepoint'>> & {
   llm?: Partial<AppSettings['llm']>;
   webhook?: Partial<AppSettings['webhook']>;
+  sharepoint?: Partial<NonNullable<AppSettings['sharepoint']>>;
 };
 function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
   return {
@@ -51,6 +53,13 @@ function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
     ...patch,
     llm: { ...current.llm, ...patch.llm },
     webhook: { ...current.webhook, ...patch.webhook },
+    sharepoint: {
+      enabled: false,
+      authMode: 'cookie',
+      credential: '',
+      ...current.sharepoint,
+      ...patch.sharepoint,
+    },
   };
 }
 export function loadSettings(db: DatabaseSync): AppSettings {

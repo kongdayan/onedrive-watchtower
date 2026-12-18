@@ -4,19 +4,21 @@ import {
   Columns2,
   Eye,
   FileText,
+  History,
   LoaderCircle,
   Maximize2,
   Minimize2,
   RefreshCw,
   ScanText,
 } from 'lucide-react';
-import type { DocDiffResult, DocPreviewResult } from '@watchtower/shared';
+import type { CloudFileVersion, DocDiffResult, DocPreviewResult } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, type DiffModalTab } from '@/store/appSlice';
+import { openDiff, setActiveView, type DiffModalTab } from '@/store/appSlice';
 import { cn, formatBytes, formatTimestamp } from '@/lib/utils';
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from './ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
@@ -36,9 +38,15 @@ function Content({
   expanded: boolean;
   onToggleExpand: () => void;
 }) {
+  const dispatch = useAppDispatch();
   const [meta, setMeta] = useState<DiffMetaResponse>();
   const [diffResult, setDiffResult] = useState<DocDiffResult | null>(null);
   const [previewResult, setPreviewResult] = useState<DocPreviewResult | null>(null);
+  const [versions, setVersions] = useState<CloudFileVersion[]>([]);
+  const [versionsError, setVersionsError] = useState('');
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [baseVersionId, setBaseVersionId] = useState('');
+  const [targetVersionId, setTargetVersionId] = useState('current');
   const [tab, setTab] = useState<DiffModalTab>(initialTab);
   const [error, setError] = useState('');
   const [busyMode, setBusyMode] = useState<null | 'preview' | 'analyze'>(null);
@@ -57,31 +65,51 @@ function Content({
     }
   }, [id]);
 
-  const runAnalyze = useCallback(async () => {
-    setBusyMode('analyze');
-    setError('');
-    try {
-      const res = await api.analyze(id);
-      setDiffResult(res);
-      setPreviewResult(null);
-      setMeta((prev) => ({
-        ...(prev ?? { supported: true }),
-        supported: true,
-        result: res,
-        has_snapshot: true,
-        snapshot_updated_at: res.analyzed_at,
-      }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusyMode(null);
-    }
-  }, [id]);
+  const runAnalyze = useCallback(
+    async (opts?: {
+      mode?: 'auto' | 'sharepoint' | 'local';
+      base_version_id?: string;
+      target_version_id?: string;
+    }) => {
+      setBusyMode('analyze');
+      setError('');
+      try {
+        const res = await api.analyze(id, opts);
+        setDiffResult(res);
+        setPreviewResult(null);
+        if (res.available_versions?.length) {
+          setVersions(res.available_versions);
+          if (!opts?.base_version_id && res.available_versions[1]) {
+            setBaseVersionId(res.available_versions[1].id);
+          }
+          if (!opts?.target_version_id && res.available_versions[0]) {
+            setTargetVersionId(res.available_versions[0].id);
+          }
+        }
+        setMeta((prev) => ({
+          ...(prev ?? { supported: true }),
+          supported: true,
+          result: res,
+          has_snapshot: true,
+          snapshot_updated_at: res.analyzed_at,
+        }));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusyMode(null);
+      }
+    },
+    [id],
+  );
 
   useEffect(() => {
     let current = true;
     setTab(initialTab);
     setError('');
+    setVersionsError('');
+    setVersions([]);
+    setBaseVersionId('');
+    setTargetVersionId('current');
     setDiffResult(null);
     setPreviewResult(null);
     api
@@ -90,6 +118,31 @@ function Content({
         if (!current) return;
         setMeta(r);
         setDiffResult(r.result);
+        if (r.result?.available_versions?.length) {
+          setVersions(r.result.available_versions);
+          if (r.result.available_versions[1]) setBaseVersionId(r.result.available_versions[1].id);
+          if (r.result.available_versions[0]) setTargetVersionId(r.result.available_versions[0].id);
+        }
+        if (r.sharepoint_ready) {
+          setLoadingVersions(true);
+          api
+            .versions(id)
+            .then((v) => {
+              if (!current) return;
+              if (v.error) setVersionsError(v.error);
+              if (v.versions.length) {
+                setVersions(v.versions);
+                setTargetVersionId(v.versions[0]?.id ?? 'current');
+                setBaseVersionId(v.versions[1]?.id ?? '');
+              }
+            })
+            .catch((e: Error) => {
+              if (current) setVersionsError(e.message);
+            })
+            .finally(() => {
+              if (current) setLoadingVersions(false);
+            });
+        }
         // When explicitly opened via the "预览" button and no cached full text exists yet, load preview on demand.
         if (initialTab === 'preview' && r.supported && !r.result?.new_text) {
           void runPreview();
@@ -125,6 +178,8 @@ function Content({
         newText: previewResult.content,
         leftMeta: previewResult.previous_modified_by,
         rightMeta: previewResult.modified_by,
+        leftVersionLabel: undefined as string | undefined,
+        rightVersionLabel: undefined as string | undefined,
         analyzedAt: previewResult.previewed_at,
         previousAnalyzedAt: previewResult.previous_analyzed_at,
       }
@@ -139,6 +194,8 @@ function Content({
           newText: diffResult.new_text ?? diffResult.excerpt,
           leftMeta: diffResult.previous_modified_by,
           rightMeta: diffResult.modified_by,
+          leftVersionLabel: diffResult.left_version_label,
+          rightVersionLabel: diffResult.right_version_label,
           analyzedAt: diffResult.analyzed_at,
           previousAnalyzedAt: diffResult.previous_analyzed_at,
         }
@@ -153,10 +210,17 @@ function Content({
             newText: previewResult.content,
             leftMeta: '',
             rightMeta: previewResult.modified_by,
+            leftVersionLabel: undefined as string | undefined,
+            rightVersionLabel: undefined as string | undefined,
             analyzedAt: previewResult.previewed_at,
             previousAnalyzedAt: null,
           }
         : null;
+
+  const goConfigureSharePoint = () => {
+    dispatch(openDiff(null));
+    dispatch(setActiveView('settings'));
+  };
 
   const previewContent = previewResult?.content ?? diffResult?.new_text ?? diffResult?.excerpt;
   const previewSheets = previewResult?.sheets ?? diffResult?.sheets;
@@ -175,19 +239,29 @@ function Content({
                 {displayExt}
               </Badge>
             )}
-            {evictionBadge && (
-              <Badge
-                variant={evictionBadge.evicted_after_read ? 'success' : 'secondary'}
-                className="whitespace-nowrap"
-                title={evictionBadge.evict_note}
-              >
+            {diffResult?.source === 'sharepoint' ? (
+              <Badge variant="info" className="whitespace-nowrap" title={diffResult.evict_note}>
                 <Cloud className="size-3" />
-                {evictionBadge.evicted_after_read
-                  ? '已释放回仅云端'
-                  : evictionBadge.was_cloud_only
-                    ? '云端文件未释放'
-                    : '原为本地缓存'}
+                SharePoint 云端版本
+                {diffResult.left_version_label && diffResult.right_version_label
+                  ? ` ${diffResult.left_version_label} → ${diffResult.right_version_label}`
+                  : ''}
               </Badge>
+            ) : (
+              evictionBadge && (
+                <Badge
+                  variant={evictionBadge.evicted_after_read ? 'success' : 'secondary'}
+                  className="whitespace-nowrap"
+                  title={evictionBadge.evict_note}
+                >
+                  <Cloud className="size-3" />
+                  {evictionBadge.evicted_after_read
+                    ? '已释放回仅云端'
+                    : evictionBadge.was_cloud_only
+                      ? '云端文件未释放'
+                      : '原为本地缓存'}
+                </Badge>
+              )
             )}
           </div>
           <DialogDescription className="truncate text-xs text-muted-foreground">
@@ -231,7 +305,11 @@ function Content({
                 ) : (
                   <RefreshCw className="size-3.5" />
                 )}
-                {diffResult || meta.has_snapshot ? '重新分析对比并更新基线' : '按需读取并分析'}
+                {meta.sharepoint_ready
+                  ? '拉取云端上一版对比'
+                  : diffResult || meta.has_snapshot
+                    ? '重新分析对比并更新基线'
+                    : '按需读取并分析'}
               </Button>
             </>
           )}
@@ -311,6 +389,86 @@ function Content({
 
             {/* Tab 1: Side-by-Side Split Diff */}
             <TabsContent value="diff" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+              {(meta.sharepoint_ready || versions.length > 0) && (
+                <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                    <History className="size-3.5" />
+                    SharePoint 云端历史版本
+                  </span>
+                  {loadingVersions ? (
+                    <span className="flex items-center gap-1 text-muted-foreground">
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                      正在拉取云端版本列表...
+                    </span>
+                  ) : versionsError ? (
+                    <div className="flex flex-wrap items-center gap-2 text-red-600 dark:text-red-400">
+                      <span>{versionsError}</span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="h-6"
+                        onClick={goConfigureSharePoint}
+                      >
+                        更新凭证
+                      </Button>
+                    </div>
+                  ) : versions.length > 1 ? (
+                    <>
+                      <Select value={baseVersionId} onValueChange={setBaseVersionId}>
+                        <SelectTrigger className="h-7 w-56 text-xs">
+                          <SelectValue placeholder="选择左侧旧版本" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {versions.map((v) => (
+                            <SelectItem key={`b-${v.id}`} value={v.id}>
+                              v{v.version_label}
+                              {v.is_current ? ' (当前)' : ''} · {v.modified_by || '未知'} ·{' '}
+                              {formatTimestamp(v.created_at)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <span className="text-muted-foreground">→</span>
+                      <Select value={targetVersionId} onValueChange={setTargetVersionId}>
+                        <SelectTrigger className="h-7 w-56 text-xs">
+                          <SelectValue placeholder="选择右侧新版本" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {versions.map((v) => (
+                            <SelectItem key={`t-${v.id}`} value={v.id}>
+                              v{v.version_label}
+                              {v.is_current ? ' (当前)' : ''} · {v.modified_by || '未知'} ·{' '}
+                              {formatTimestamp(v.created_at)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        size="xs"
+                        className="h-7 shrink-0 whitespace-nowrap"
+                        disabled={busyMode !== null || !baseVersionId || !targetVersionId}
+                        onClick={() =>
+                          void runAnalyze({
+                            mode: 'sharepoint',
+                            base_version_id: baseVersionId,
+                            target_version_id: targetVersionId,
+                          })
+                        }
+                      >
+                        {busyMode === 'analyze' && (
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                        )}
+                        对比所选版本
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      云端当前共 {versions.length} 个版本（尚无更早历史版本可供对比）
+                    </span>
+                  )}
+                </div>
+              )}
+
               {diffResult && (
                 <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-muted/20 px-3.5 py-2 text-xs">
                   <Badge variant="info" className="shrink-0 whitespace-nowrap">
@@ -345,23 +503,36 @@ function Content({
                   newText={activeDiff.newText}
                   leftMeta={activeDiff.leftMeta}
                   rightMeta={activeDiff.rightMeta}
+                  leftVersionLabel={activeDiff.leftVersionLabel}
+                  rightVersionLabel={activeDiff.rightVersionLabel}
                   analyzedAt={activeDiff.analyzedAt}
                   previousAnalyzedAt={activeDiff.previousAnalyzedAt}
+                  onConfigureSharePoint={meta.sharepoint_ready ? undefined : goConfigureSharePoint}
                 />
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/15 p-8 text-center">
                   <Columns2 className="size-9 text-muted-foreground/60" />
                   <div className="space-y-1">
                     <p className="text-sm font-medium">
-                      {meta.has_snapshot
-                        ? '已有历史基线快照，点击即可与最新版进行左右对比'
-                        : '尚未读取过此文件的正文内容'}
+                      {meta.sharepoint_ready
+                        ? '已就绪：点击即可直接从 SharePoint 拉取上一版与最新版左右对比（零本地下载）'
+                        : meta.has_snapshot
+                          ? '已有历史基线快照，点击即可与最新版进行左右对比'
+                          : '尚未读取过此文件的正文内容'}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      零自动下载保护生效中：点击下方按钮才会按需读取文件内容并在读取后立即释放云端副本。
+                      {meta.sharepoint_ready
+                        ? '内存直连官方 SharePoint 历史版本接口，无需下载到本地，也不需要提前建基线。'
+                        : '零自动下载保护生效中：配置 SharePoint 会话后可直接拉取任意文件历史版本，或点击下方按钮按需本地分析。'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {!meta.sharepoint_ready && (
+                      <Button size="sm" variant="outline" onClick={goConfigureSharePoint}>
+                        <Cloud className="size-3.5" />
+                        配置 SharePoint 云端历史版本
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -384,7 +555,11 @@ function Content({
                       ) : (
                         <Columns2 className="size-3.5" />
                       )}
-                      {meta.has_snapshot ? '按需读取并左右对比' : '按需读取并建立基线'}
+                      {meta.sharepoint_ready
+                        ? '拉取云端上一版对比'
+                        : meta.has_snapshot
+                          ? '按需读取并左右对比'
+                          : '按需读取并建立基线'}
                     </Button>
                   </div>
                 </div>

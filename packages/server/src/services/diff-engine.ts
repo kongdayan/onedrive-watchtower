@@ -6,6 +6,7 @@ import { diffLines } from 'diff';
 import JSZip from 'jszip';
 import type {
   AppSettings,
+  CloudFileVersion,
   DiffLine,
   DiffStructuredSummary,
   DocDiffResult,
@@ -15,6 +16,7 @@ import type {
   SplitDiffRow,
   TreeItem,
 } from '@watchtower/shared';
+import { downloadSharePointVersionBuffer, listSharePointVersions } from './sharepoint.js';
 
 export const SUPPORTED_DIFF_EXTENSIONS = new Set([
   'md',
@@ -965,6 +967,124 @@ export async function analyzeDocumentDiff({
   } catch (error) {
     stateDb.exec('ROLLBACK TO document_diff; RELEASE document_diff');
     throw error;
+  }
+  return result;
+}
+
+export async function analyzeSharePointVersionDiff({
+  stateDb,
+  item,
+  siteUrl,
+  guid,
+  settings,
+  baseVersionId,
+  targetVersionId,
+  listVersionsFn = listSharePointVersions,
+  downloadVersionFn = downloadSharePointVersionBuffer,
+}: {
+  stateDb: DatabaseSync;
+  item: DiffItem;
+  siteUrl: string;
+  guid: string;
+  settings: AppSettings;
+  baseVersionId?: string;
+  targetVersionId?: string;
+  listVersionsFn?: typeof listSharePointVersions;
+  downloadVersionFn?: typeof downloadSharePointVersionBuffer;
+}): Promise<DocDiffResult> {
+  const sp = settings.sharepoint;
+  if (!sp?.enabled || !sp.credential.trim()) {
+    throw new Error('尚未启用或配置 SharePoint 云端历史版本凭证');
+  }
+  const check = isDiffSupported(item.ext, item.size, settings.maxDiffFileSizeMb);
+  if (!check.supported) throw new Error(check.reason);
+
+  const versions = await listVersionsFn(siteUrl, guid, sp);
+  if (!versions.length) {
+    throw new Error('未在 SharePoint 查询到该文件的版本记录');
+  }
+
+  const pick = (id: string | undefined, fallback: CloudFileVersion | undefined) =>
+    id ? versions.find((v) => v.id === id) ?? fallback : fallback;
+
+  const target = pick(targetVersionId, versions[0]);
+  if (!target) throw new Error('未找到目标版本');
+  const defaultBase =
+    versions.find((v) => v.id !== target.id && (target.is_current || Number(v.id) < Number(target.id))) ??
+    versions.find((v) => v.id !== target.id);
+  const base = baseVersionId ? versions.find((v) => v.id === baseVersionId) : defaultBase;
+
+  const maxBytes = settings.maxDiffFileSizeMb * 1024 ** 2;
+  const [targetBuf, baseBuf] = await Promise.all([
+    downloadVersionFn(siteUrl, guid, target, sp, maxBytes),
+    base ? downloadVersionFn(siteUrl, guid, base, sp, maxBytes) : Promise.resolve(null),
+  ]);
+
+  const [targetExtracted, baseExtracted] = await Promise.all([
+    extractDocumentContent(item.ext, targetBuf),
+    baseBuf ? extractDocumentContent(item.ext, baseBuf) : Promise.resolve(null),
+  ]);
+
+  const oldText = baseExtracted ? baseExtracted.text : null;
+  const newText = targetExtracted.text;
+  const diff = computeUnifiedDiff(oldText, newText);
+  const splitRows = computeSplitDiffRows(oldText, newText);
+  const summary = await generateStructuredSummary({
+    name: item.name,
+    path: item.path,
+    modifiedBy: target.modified_by || item.modified_by,
+    oldText,
+    newText,
+    diffLines: diff.diff_lines,
+    addedLines: diff.added_lines,
+    removedLines: diff.removed_lines,
+    llmConfig: settings.llm,
+  });
+
+  const nowTs = Math.floor(Date.now() / 1000);
+  const result: DocDiffResult = {
+    item_id: item.id,
+    name: item.name,
+    path: item.path,
+    ext: item.ext,
+    size: target.size || item.size,
+    modified_by: target.modified_by || item.modified_by,
+    analyzed_at: nowTs,
+    source: 'sharepoint',
+    left_version_label: base ? `v${base.version_label}` : undefined,
+    right_version_label: `v${target.version_label}`,
+    available_versions: versions.slice(0, 40),
+    previous_analyzed_at: base?.created_at ?? null,
+    previous_modified_by: base?.modified_by ?? '',
+    ...diff,
+    split_rows: splitRows,
+    old_text: oldText !== null ? oldText.slice(0, PREVIEW_CACHE_LIMIT) : undefined,
+    new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
+    ...(targetExtracted.sheets ? { sheets: targetExtracted.sheets } : {}),
+    excerpt: newText.slice(0, 1200),
+    summary,
+    was_cloud_only: false,
+    evicted_after_read: false,
+    evict_note: base
+      ? `SharePoint 云端历史版本内存对比（v${base.version_label} → v${target.version_label}，零本地下载）`
+      : `SharePoint 当前仅有单个版本（v${target.version_label}），暂无更早历史版本`,
+  };
+
+  // Cache default (previous -> current) diff for instant reopen.
+  if (!baseVersionId && !targetVersionId) {
+    stateDb.exec('SAVEPOINT sp_diff_cache');
+    try {
+      stateDb
+        .prepare(
+          `INSERT INTO doc_diff_cache(item_id,result_json,analyzed_at) VALUES (?,?,?)
+           ON CONFLICT(item_id) DO UPDATE SET result_json=excluded.result_json, analyzed_at=excluded.analyzed_at`,
+        )
+        .run(item.id, JSON.stringify(result), nowTs);
+      stateDb.exec('RELEASE sp_diff_cache');
+    } catch (error) {
+      stateDb.exec('ROLLBACK TO sp_diff_cache; RELEASE sp_diff_cache');
+      throw error;
+    }
   }
   return result;
 }

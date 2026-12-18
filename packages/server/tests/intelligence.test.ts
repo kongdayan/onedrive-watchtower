@@ -9,6 +9,7 @@ import type { AppSettings, PerfMetrics } from '@watchtower/shared';
 import { computeTagPulse, computeTeamFocusMatrix } from '../src/services/analytics.js';
 import {
   analyzeDocumentDiff,
+  analyzeSharePointVersionDiff,
   computeSplitDiffRows,
   computeUnifiedDiff,
   extractDocumentContent,
@@ -18,6 +19,13 @@ import {
   isDiffSupported,
   evictFileToCloud,
 } from '../src/services/diff-engine.js';
+import {
+  buildAuthHeaders,
+  extractSharePointGuid,
+  listSharePointVersions,
+  testSharePointConnection,
+  validateSharePointSiteUrl,
+} from '../src/services/sharepoint.js';
 import { generateTagDigest, sendDigestWebhook } from '../src/services/digest.js';
 
 const settings: AppSettings = {
@@ -614,5 +622,110 @@ describe('digest and delivery', () => {
       new_line: 4,
       new_text: 'line4',
     });
+  });
+
+  it('validates SharePoint hosts, lists cloud versions, and diffs two .docx cloud revisions in memory', async () => {
+    expect(extractSharePointGuid('"{3C621682-B6F0-44C8-950C-3B57566DB1E8},300"')).toBe(
+      '3c621682-b6f0-44c8-950c-3b57566db1e8',
+    );
+    expect(extractSharePointGuid('invalid')).toBeNull();
+    expect(() => validateSharePointSiteUrl('https://evil.example.com/site')).toThrow();
+    expect(() => validateSharePointSiteUrl('http://contoso.sharepoint.com/site')).toThrow();
+    expect(
+      buildAuthHeaders({ enabled: true, authMode: 'cookie', credential: 'Cookie: FedAuth=abc; rtFa=xyz' }),
+    ).toEqual({ Cookie: 'FedAuth=abc; rtFa=xyz' });
+    expect(
+      buildAuthHeaders({ enabled: true, authMode: 'bearer', credential: 'Bearer tok123' }),
+    ).toEqual({ Authorization: 'Bearer tok123' });
+
+    const makeDocx = async (lines: string[]) => {
+      const zip = new JSZip();
+      zip.file(
+        'word/document.xml',
+        `<w:document><w:body>${lines.map((l) => `<w:p><w:r><w:t>${l}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
+      );
+      return zip.generateAsync({ type: 'nodebuffer' });
+    };
+    const oldBuf = await makeDocx(['Handover Plan', 'Owner: Rachel', 'Budget: 100k']);
+    const newBuf = await makeDocx(['Handover Plan', 'Owner: Cat', 'Budget: 120k', 'Risk: delay 1 week']);
+
+    const spConfig = { enabled: true, authMode: 'cookie' as const, credential: 'FedAuth=1; rtFa=2' };
+    const siteUrl = 'https://contoso.sharepoint.com/teams/AIHub';
+    const guid = '3c621682-b6f0-44c8-950c-3b57566db1e8';
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('/_api/web?$select=Title')) {
+        return Response.json({ Title: 'AI Hub', Url: siteUrl });
+      }
+      if (url.includes('/_api/web/currentuser')) {
+        return Response.json({ Title: 'Wen Yan KONG', Email: 'wenyan@example.com' });
+      }
+      if (url.includes('/Versions?$select=')) {
+        return Response.json({
+          value: [
+            {
+              ID: 512,
+              VersionLabel: '29.0',
+              Created: '2026-12-16T08:00:00Z',
+              Size: oldBuf.length,
+              CheckInComment: '',
+              IsCurrentVersion: false,
+              Url: '_vti_history/512/Shared Documents/Handover.docx',
+              CreatedBy: { Title: 'Rachel' },
+            },
+          ],
+        });
+      }
+      if (url.includes(`GetFileById('${guid}')?$select=`)) {
+        return Response.json({
+          UIVersionLabel: '30.0',
+          TimeLastModified: '2026-12-17T09:00:00Z',
+          Length: newBuf.length,
+          Name: 'Handover.docx',
+          ModifiedBy: { Title: 'Cat' },
+        });
+      }
+      if (url.includes('/Versions(512)/$value')) {
+        return new Response(oldBuf, { status: 200 });
+      }
+      if (url.endsWith('/$value')) {
+        return new Response(newBuf, { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const conn = await testSharePointConnection(siteUrl, spConfig);
+    expect(conn).toMatchObject({ ok: true, site_title: 'AI Hub', user_title: 'Wen Yan KONG' });
+
+    const versions = await listSharePointVersions(siteUrl, guid, spConfig);
+    expect(versions.map((v) => v.version_label)).toEqual(['30.0', '29.0']);
+
+    const diff = await analyzeSharePointVersionDiff({
+      stateDb: state,
+      item: {
+        id: 99198,
+        name: 'Handover.docx',
+        path: '/AI Hub/Handover.docx',
+        ext: 'docx',
+        size: newBuf.length,
+        modified_by: 'Cat',
+        content_hash: 'h',
+      },
+      siteUrl,
+      guid,
+      settings: { ...settings, sharepoint: spConfig },
+    });
+    expect(diff.source).toBe('sharepoint');
+    expect(diff.has_previous_snapshot).toBe(true);
+    expect(diff.left_version_label).toBe('v29.0');
+    expect(diff.right_version_label).toBe('v30.0');
+    expect(diff.old_text).toContain('Owner: Rachel');
+    expect(diff.new_text).toContain('Owner: Cat');
+    expect(diff.split_rows?.some((r) => r.type === 'modified' && r.old_text === 'Owner: Rachel')).toBe(
+      true,
+    );
+    expect(diff.available_versions).toHaveLength(2);
+    expect(getCachedDiffResult(state, 99198)?.source).toBe('sharepoint');
   });
 });

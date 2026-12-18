@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   ChildrenResponse,
+  CloudVersionsResponse,
   DigestRequest,
   DigestResponse,
   DiscoveredDriveSource,
@@ -11,6 +12,7 @@ import type {
   RootsResponse,
   ScopeSummary,
   SearchResponse,
+  SharePointAuthConfig,
   TagPulseResponse,
   TeamMatrixResponse,
   TreeItem,
@@ -111,9 +113,19 @@ export const api = {
       };
       has_snapshot?: boolean;
       snapshot_updated_at?: number | null;
+      sharepoint_ready?: boolean;
+      sharepoint_site_url?: string;
     }>('diff/' + id),
+  versions: (id: number) => request<CloudVersionsResponse>('diff/' + id + '/versions'),
   preview: (id: number) => request<DocPreviewResult>('preview/' + id, 'POST'),
-  analyze: (id: number) => request<DocDiffResult>('diff/' + id + '/analyze', 'POST'),
+  analyze: (
+    id: number,
+    body?: {
+      mode?: 'auto' | 'sharepoint' | 'local';
+      base_version_id?: string;
+      target_version_id?: string;
+    },
+  ) => request<DocDiffResult>('diff/' + id + '/analyze', 'POST', body),
   digest: (body: DigestRequest) => request<DigestResponse>('digest/generate', 'POST', body),
   send: ({ title, markdown }: DigestResponse) =>
     request<{ ok: boolean; status?: number; message: string }>('digest/send-webhook', 'POST', {
@@ -122,6 +134,14 @@ export const api = {
     }),
   settings: () => request<AppSettings>('settings'),
   updateSettings: (body: Partial<AppSettings>) => request<AppSettings>('settings', 'PUT', body),
+  testSharePoint: (body: { siteUrl?: string; sharepoint?: Partial<SharePointAuthConfig> }) =>
+    request<{
+      ok: boolean;
+      site_title?: string;
+      user_title?: string;
+      user_email?: string;
+      message: string;
+    }>('settings/sharepoint/test', 'POST', body),
   discover: () => request<{ sources: DiscoveredDriveSource[] }>('settings/discover'),
   rebuild: () =>
     request<{ ok: boolean; duration_ms: number; total_nodes: number; scopes: ScopeSummary[] }>(

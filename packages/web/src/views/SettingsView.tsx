@@ -1,6 +1,25 @@
 import { useState } from 'react';
-import { Plus, Trash2, LoaderCircle, ScanSearch, RefreshCw, Save } from 'lucide-react';
-import type { AppSettings, DriveSourceConfig, DiscoveredDriveSource } from '@watchtower/shared';
+import {
+  Plus,
+  Trash2,
+  LoaderCircle,
+  ScanSearch,
+  RefreshCw,
+  Save,
+  Cloud,
+  CheckCircle2,
+  AlertCircle,
+  ExternalLink,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  DriveSourceConfig,
+  DiscoveredDriveSource,
+  SharePointAuthConfig,
+} from '@watchtower/shared';
+import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
   fetchSettings,
@@ -14,7 +33,7 @@ import { Choice, Toggle, Empty } from '@/components/Common';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { formatCount, splitList } from '@/lib/utils';
 const adapters: [DriveSourceConfig['adapter'], string][] = [
   ['macos-onedrive-dbfs', 'macOS OneDrive DBFS'],
@@ -133,7 +152,11 @@ export function SettingsView() {
   const { settings, discovered, discovering, rebuilding, saving, result } = useAppSelector(
     (s) => s.settings,
   );
+  const scopes = useAppSelector((s) => s.app.scopes);
   const [draft, set] = useState<AppSettings>();
+  const [spTesting, setSpTesting] = useState(false);
+  const [spTestResult, setSpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [showSpCred, setShowSpCred] = useState(false);
   const config = draft ?? settings;
   if (!config)
     return (
@@ -142,7 +165,28 @@ export function SettingsView() {
       </Empty>
     );
   const { driveSources, llm, webhook } = config;
+  const sharepoint: SharePointAuthConfig = config.sharepoint ?? {
+    enabled: false,
+    authMode: 'cookie',
+    credential: '',
+  };
+  const spSites = scopes.filter((s) => s.web_url && s.web_url.startsWith('https://'));
   const patch = (v: Partial<AppSettings>) => set({ ...config, ...v });
+  async function testSharePoint() {
+    setSpTesting(true);
+    setSpTestResult(null);
+    try {
+      const res = await api.testSharePoint({
+        siteUrl: spSites[0]?.web_url,
+        sharepoint,
+      });
+      setSpTestResult({ ok: res.ok, message: res.message });
+    } catch (e) {
+      setSpTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSpTesting(false);
+    }
+  }
   function apply({
     id,
     label,
@@ -308,6 +352,148 @@ export function SettingsView() {
             checked={config.autoEvictAfterDiff}
             onChange={(autoEvictAfterDiff) => patch({ autoEvictAfterDiff })}
           />
+        </Card>
+        <Card className="space-y-4 p-5">
+          <div className="heading">
+            <h3 className="line">
+              <Cloud className="size-4 text-sky-500" />
+              SharePoint 云端历史版本（直出左右 Diff · 零本地下载）
+            </h3>
+            <Badge variant={sharepoint.enabled && sharepoint.credential ? 'success' : 'secondary'}>
+              {sharepoint.enabled && sharepoint.credential ? '已启用' : '未配置'}
+            </Badge>
+          </div>
+          <Toggle
+            label="启用 SharePoint 官方历史版本对比（任意文件直接对比 v(N-1) vs v(N)）"
+            checked={sharepoint.enabled}
+            onChange={(enabled) => patch({ sharepoint: { ...sharepoint, enabled } })}
+          />
+          <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3.5 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">
+              免注册企业应用配置步骤（凭证仅存本地数据库，且严格只发往官方 *.sharepoint.com）：
+            </p>
+            <ol className="list-decimal space-y-1 pl-4 leading-relaxed">
+              <li>
+                在浏览器打开并确认已登录公司 SharePoint 站点
+                {spSites.length > 0 && (
+                  <span className="ml-1 inline-flex flex-wrap gap-2">
+                    {spSites.map((s) => (
+                      <a
+                        key={s.scope_key}
+                        href={s.web_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-primary underline underline-offset-2"
+                      >
+                        {s.display_name}
+                        <ExternalLink className="size-3" />
+                      </a>
+                    ))}
+                  </span>
+                )}
+              </li>
+              <li>
+                按 <code>⌥⌘I</code>（或 <code>F12</code>）打开开发者工具 → 切到 <b>Network</b> →
+                刷新页面 → 点击任意一条 <code>sharepoint.com</code> 请求 → 在{' '}
+                <b>Request Headers</b> 中复制整行 <code>Cookie</code> 值（含{' '}
+                <code>FedAuth=...; rtFa=...</code>）
+              </li>
+              <li>粘贴到下方并点击「测试连接」，显示你的姓名与站点名称后保存即可。</li>
+            </ol>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Choice
+              label="鉴权方式"
+              width="w-60"
+              value={sharepoint.authMode}
+              options={[
+                ['cookie', '浏览器会话 Cookie（推荐 · 免审批）'],
+                ['bearer', 'OAuth Bearer Access Token'],
+              ]}
+              onChange={(v) =>
+                patch({
+                  sharepoint: { ...sharepoint, authMode: v as SharePointAuthConfig['authMode'] },
+                })
+              }
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="shrink-0"
+              disabled={spTesting || !sharepoint.credential.trim()}
+              onClick={() => void testSharePoint()}
+            >
+              {spTesting ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <Cloud className="size-3.5" />
+              )}
+              测试连接
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="shrink-0"
+              onClick={() => setShowSpCred((v) => !v)}
+            >
+              {showSpCred ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              {showSpCred ? '隐藏凭证' : '明文查看'}
+            </Button>
+          </div>
+          <label className="block space-y-1.5 text-xs">
+            <span>
+              {sharepoint.authMode === 'bearer'
+                ? 'OAuth Bearer Access Token'
+                : 'SharePoint Cookie（支持直接粘贴 Request Header 中的 Cookie 或 FedAuth=...; rtFa=...）'}
+            </span>
+            {showSpCred ? (
+              <Textarea
+                rows={3}
+                className="font-mono text-xs"
+                placeholder={
+                  sharepoint.authMode === 'bearer'
+                    ? 'eyJ0eXAiOiJKV1QiLCJhbGciOi...'
+                    : 'FedAuth=...; rtFa=...'
+                }
+                value={sharepoint.credential}
+                onChange={(e) =>
+                  patch({ sharepoint: { ...sharepoint, credential: e.target.value } })
+                }
+              />
+            ) : (
+              <Input
+                type="password"
+                className="font-mono text-xs"
+                placeholder={
+                  sharepoint.authMode === 'bearer'
+                    ? '粘贴 Bearer Access Token...'
+                    : '粘贴浏览器 Request Headers 中的 Cookie...'
+                }
+                value={sharepoint.credential}
+                onChange={(e) =>
+                  patch({ sharepoint: { ...sharepoint, credential: e.target.value } })
+                }
+              />
+            )}
+          </label>
+          {spTestResult && (
+            <div
+              className={
+                spTestResult.ok
+                  ? 'flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300'
+                  : 'flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300'
+              }
+            >
+              {spTestResult.ok ? (
+                <CheckCircle2 className="size-4 shrink-0" />
+              ) : (
+                <AlertCircle className="size-4 shrink-0" />
+              )}
+              <span>{spTestResult.message}</span>
+            </div>
+          )}
         </Card>
         <Card className="space-y-4 p-5">
           <Toggle
