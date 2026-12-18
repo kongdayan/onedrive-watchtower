@@ -1009,9 +1009,9 @@ export async function analyzeSharePointVersionDiff({
 
   const target = pick(targetVersionId, versions[0]);
   if (!target) throw new Error('未找到目标版本');
-  const defaultBase =
-    versions.find((v) => v.id !== target.id && (target.is_current || Number(v.id) < Number(target.id))) ??
-    versions.find((v) => v.id !== target.id);
+  const defaultBase = versions.find(
+    (v) => v.id !== target.id && (target.is_current || (!v.is_current && Number(v.id) < Number(target.id))),
+  );
   const base = baseVersionId ? versions.find((v) => v.id === baseVersionId) : defaultBase;
 
   const maxBytes = settings.maxDiffFileSizeMb * 1024 ** 2;

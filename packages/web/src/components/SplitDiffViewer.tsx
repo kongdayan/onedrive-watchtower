@@ -14,7 +14,6 @@ import type { DiffLine, SplitDiffRow } from '@watchtower/shared';
 import { buildClientSplitRows, diffInlineTokens, type InlineSegment } from '@/lib/textDiff';
 import { cn, formatTimestamp } from '@/lib/utils';
 import { Button } from './ui/button';
-import { Badge } from './ui/badge';
 import { Input, Textarea } from './ui/input';
 
 export interface SplitDiffViewerProps {
@@ -281,47 +280,47 @@ export function SplitDiffViewer({
   const rightHeader = `${rightVersionLabel ? `新版 ${rightVersionLabel}` : '最新版本'} · ${fileName}${analyzedAt ? ` · ${formatTimestamp(analyzedAt)}` : ''}${rightMeta ? ` · ${rightMeta}` : ''}`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      {/* Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Slim integrated micro-bar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="inline-flex rounded-md border bg-background p-0.5">
             <Button
               size="xs"
-              variant={layout === 'split' ? 'default' : 'ghost'}
-              className="h-7 shrink-0 whitespace-nowrap"
+              variant={layout === 'split' ? 'secondary' : 'ghost'}
+              className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
               onClick={() => setLayout('split')}
             >
               <Columns2 className="size-3.5" />
-              左右分栏
+              左右
             </Button>
             <Button
               size="xs"
-              variant={layout === 'unified' ? 'default' : 'ghost'}
-              className="h-7 shrink-0 whitespace-nowrap"
+              variant={layout === 'unified' ? 'secondary' : 'ghost'}
+              className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
               onClick={() => setLayout('unified')}
             >
               <Rows3 className="size-3.5" />
-              合并单栏
+              合并
             </Button>
           </div>
 
           {(canFullCompare || customMode) && (
             <Button
               size="xs"
-              variant={fullContext ? 'secondary' : 'outline'}
-              className="h-7 shrink-0 whitespace-nowrap"
+              variant={fullContext ? 'secondary' : 'ghost'}
+              className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
               onClick={() => setFullContext((v) => !v)}
             >
-              {fullContext ? '已显示全文' : '聚焦变更 (±3行)'}
+              {fullContext ? '全文对照' : '仅看变更'}
             </Button>
           )}
 
-          {typeof newText === 'string' && (
+          {typeof newText === 'string' && (!hasPreviousSnapshot || customMode) && (
             <Button
               size="xs"
-              variant={customMode ? 'secondary' : 'outline'}
-              className="h-7 shrink-0 whitespace-nowrap"
+              variant={customMode ? 'secondary' : 'ghost'}
+              className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
               onClick={() => {
                 setCustomMode((v) => {
                   const next = !v;
@@ -331,34 +330,28 @@ export function SplitDiffViewer({
               }}
             >
               <FileDiff className="size-3.5" />
-              {customMode ? '退出自定义对比' : '自定义左侧对比'}
+              {customMode ? '退出粘贴对比' : '粘贴文本对比'}
             </Button>
           )}
 
-          <Badge variant="success" className="tabular-nums whitespace-nowrap">
-            +{computed.added}
-          </Badge>
-          <Badge variant="destructive" className="tabular-nums whitespace-nowrap">
-            −{computed.removed}
-          </Badge>
           {changeIndices.length > 0 && (
-            <div className="inline-flex items-center gap-1">
+            <div className="ml-1 inline-flex items-center gap-0.5 border-l pl-2">
               <Button
                 size="xs"
-                variant="outline"
-                className="h-7 shrink-0 px-2"
+                variant="ghost"
+                className="h-6 w-6 shrink-0 p-0"
                 title="上一处改动"
                 onClick={() => jumpToChange(-1)}
               >
                 <ChevronUp className="size-3.5" />
               </Button>
-              <span className="text-[11px] tabular-nums text-muted-foreground whitespace-nowrap">
-                {Math.min(activeChangeCursor + 1, changeIndices.length)} / {changeIndices.length} 处
+              <span className="px-1 text-[11px] tabular-nums text-muted-foreground whitespace-nowrap">
+                {Math.min(activeChangeCursor + 1, changeIndices.length)}/{changeIndices.length} 处
               </span>
               <Button
                 size="xs"
-                variant="outline"
-                className="h-7 shrink-0 px-2"
+                variant="ghost"
+                className="h-6 w-6 shrink-0 p-0"
                 title="下一处改动"
                 onClick={() => jumpToChange(1)}
               >
@@ -368,20 +361,20 @@ export function SplitDiffViewer({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative w-44 sm:w-56">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <div className="flex items-center gap-1.5">
+          <div className="relative w-40 sm:w-48">
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="筛选文本 / 代码..."
-              className="h-7 pl-8 text-xs"
+              placeholder="搜索内容..."
+              className="h-6 pl-7 text-xs"
             />
           </div>
           <Button
             size="xs"
-            variant={wrap ? 'secondary' : 'outline'}
-            className="h-7 shrink-0 whitespace-nowrap"
+            variant={wrap ? 'secondary' : 'ghost'}
+            className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
             onClick={() => setWrap((v) => !v)}
             title="切换自动换行"
           >
@@ -390,21 +383,25 @@ export function SplitDiffViewer({
           </Button>
           <Button
             size="xs"
-            variant="outline"
-            className="h-7 shrink-0 whitespace-nowrap"
+            variant="ghost"
+            className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
             onClick={copyLatest}
           >
-            {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-            {copied ? '已复制' : '复制新版'}
+            {copied ? (
+              <Check className="size-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
+            {copied ? '已复制' : '复制'}
           </Button>
         </div>
       </div>
 
       {/* Optional custom paste baseline editor */}
       {customMode && (
-        <div className="shrink-0 space-y-1.5 rounded-lg border border-dashed bg-muted/20 p-3">
+        <div className="shrink-0 space-y-1.5 border-b bg-muted/20 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>在下方粘贴或编辑「参考旧版文本 / 代码」，下方左右窗口将实时逐行高亮对比：</span>
+            <span>在下方粘贴「参考旧版文本 / 代码」，左右窗口实时高亮对比：</span>
             {customLeft && (
               <Button size="xs" variant="ghost" className="h-6" onClick={() => setCustomLeft('')}>
                 清空
@@ -414,7 +411,7 @@ export function SplitDiffViewer({
           <Textarea
             value={customLeft}
             onChange={(e) => setCustomLeft(e.target.value)}
-            placeholder="粘贴要与当前云盘文件对比的旧版正文或代码片段..."
+            placeholder="粘贴要对比的旧版正文或代码..."
             className="h-24 font-mono text-xs"
           />
         </div>
@@ -422,26 +419,26 @@ export function SplitDiffViewer({
 
       {/* Baseline hint when no previous snapshot */}
       {!hasPreviousSnapshot && !customMode && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-amber-500/8 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
           <span>
-            当前文件无本地旧版快照，右侧展示最新正文。启用 <b>SharePoint 云端历史版本</b>{' '}
-            后可直接拉取云端上一版 <code>v(N-1)</code> 实时左右对比，无需提前建基线。
+            当前版本无更早基准可对比，右侧展示完整正文。
+            {onConfigureSharePoint ? ' 配置 SharePoint 后可直接在右侧时间轴点选任意历史版本。' : ''}
           </span>
           {onConfigureSharePoint && (
             <Button
               size="xs"
               variant="outline"
-              className="h-7 shrink-0 whitespace-nowrap"
+              className="h-6 shrink-0 whitespace-nowrap"
               onClick={onConfigureSharePoint}
             >
-              前往配置 SharePoint 历史版本
+              前往配置
             </Button>
           )}
         </div>
       )}
 
       {/* Main Split / Unified Diff Table */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card">
+      <div className="min-h-0 flex-1 overflow-auto bg-card">
         {visibleRows.length === 0 ? (
           <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
             {query ? '没有匹配该关键词的对比行' : '未检测到正文差异'}
