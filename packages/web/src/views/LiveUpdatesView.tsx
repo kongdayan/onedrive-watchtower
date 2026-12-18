@@ -15,6 +15,7 @@ import { Action, Choice, Diff, Empty, FileIcon, Preview, Segments } from '@/comp
 import { collectTagSuggestions } from '@/lib/tags';
 import {
   Table,
+  TableColGroup,
   TableHead,
   TableHeader,
   TableRow,
@@ -23,7 +24,17 @@ import {
 } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
 import { formatBytes, formatCount, formatTimeShort, canDiff } from '@/lib/utils';
+
+const UPDATES_COLUMNS: readonly ResizableColumnDef[] = [
+  { key: 'time', defaultWidth: 148, minWidth: 118 },
+  { key: 'action', defaultWidth: 118, minWidth: 92 },
+  { key: 'file', minWidth: 280 },
+  { key: 'modifier', defaultWidth: 170, minWidth: 110 },
+  { key: 'size', defaultWidth: 108, minWidth: 84 },
+  { key: 'ops', defaultWidth: 178, minWidth: 148 },
+];
 export function LiveUpdatesView() {
   const d = useAppDispatch();
   const {
@@ -49,6 +60,10 @@ export function LiveUpdatesView() {
   }, [watches]);
   const root = useRef<HTMLDivElement>(null),
     target = useRef<HTMLTableRowElement>(null);
+  const { columns, minTableWidth, setColumnWidth, resetColumn } = useResizableColumns(
+    'live-updates',
+    UPDATES_COLUMNS,
+  );
   useEffect(() => {
     void d(fetchUpdateFilters());
   }, [d]);
@@ -90,8 +105,8 @@ export function LiveUpdatesView() {
     ];
   }
   return (
-    <div className="flex h-full min-h-80 flex-col">
-      <div className="shrink-0 space-y-4 border-b p-5">
+    <div className="mx-auto flex h-full min-h-80 w-full max-w-[1620px] flex-col px-6 py-5 xl:px-8 xl:py-6">
+      <div className="shrink-0 space-y-4 pb-4">
         <div className="heading">
           <div className="line">
             <Zap className="size-5 text-blue-500" />
@@ -151,15 +166,37 @@ export function LiveUpdatesView() {
           </Button>
         </div>
       </div>
-      <div ref={root} className="min-h-0 flex-1 overflow-auto bg-card">
-        <Table className="table-fixed">
+      <div
+        ref={root}
+        className="min-h-0 flex-1 overflow-auto rounded-xl border bg-card shadow-xs"
+      >
+        <Table className="table-fixed" style={{ minWidth: minTableWidth }}>
+          <TableColGroup columns={columns} />
           <TableHeader className="sticky top-0 z-10 bg-muted">
             <TableRow>
-              {['同步时间', '操作行为', '文件与路径', '更新人', '大小', '预览 / 对比'].map((h, i) => (
-                <TableHead key={h} className={['w-32', 'w-28', '', 'w-[15%]', 'w-24', 'w-40'][i]}>
-                  {h}
-                </TableHead>
-              ))}
+              {[
+                ['time', '同步时间', ''],
+                ['action', '操作行为', ''],
+                ['file', '文件与路径', ''],
+                ['modifier', '更新人', ''],
+                ['size', '大小', ''],
+                ['ops', '预览 / 对比', 'text-right'],
+              ].map(([key, h, cls], i, arr) => {
+                const col = columns[i];
+                return (
+                  <TableHead
+                    key={key}
+                    className={cls}
+                    resizable={i < arr.length - 1}
+                    minWidth={col?.minWidth}
+                    maxWidth={col?.maxWidth}
+                    onResizeWidth={(w) => setColumnWidth(key!, w)}
+                    onResetWidth={() => resetColumn(key!)}
+                  >
+                    {h}
+                  </TableHead>
+                );
+              })}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -198,9 +235,9 @@ export function LiveUpdatesView() {
                     {e.modified_by || '—'}
                   </TableCell>
                   <TableCell>{formatBytes(e.size)}</TableCell>
-                  <TableCell>
+                  <TableCell className="text-right">
                     {!e.tombstoned && canDiff(e, limit) && (
-                      <div className="flex items-center gap-1 whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                         <Preview id={e.item_id} label="预览" />
                         <Diff id={e.item_id} label="对比" />
                       </div>

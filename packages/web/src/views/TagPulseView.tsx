@@ -154,9 +154,9 @@ export function TagPulseView() {
         <Empty busy={loading}>无法获取业务脉搏，请刷新重试</Empty>
       ) : (
         <>
-          <Card className="grid grid-cols-6 divide-x py-4">
+          <Card className="grid grid-cols-2 divide-y sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0">
             {kpis.map(([title, n, Icon], i) => (
-              <div className="px-3 xl:px-5" key={title}>
+              <div className="px-5 py-4" key={title}>
                 <div className="sub flex items-center gap-1.5 whitespace-nowrap">
                   <Icon
                     size={14}
@@ -166,7 +166,7 @@ export function TagPulseView() {
                 </div>
                 <strong
                   className={cn(
-                    'mt-2 block truncate text-2xl font-semibold tracking-tight xl:text-3xl',
+                    'mt-2 block truncate text-2xl font-semibold tracking-tight',
                     i === 4 && n && 'text-amber-600',
                   )}
                   title={formatCount(n)}
@@ -272,7 +272,7 @@ export function TagPulseView() {
                 <Card className="divide-y">
                   {data.hotspots.map((f) => (
                     <div
-                      className="grid grid-cols-[minmax(0,2fr)_auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-4 p-4"
+                      className="grid grid-cols-[minmax(0,2fr)_auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-4 px-5 py-3.5"
                       key={f.item_id}
                     >
                       <div className="truncate" title={f.path}>

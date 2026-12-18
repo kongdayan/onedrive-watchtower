@@ -216,7 +216,10 @@ function MillerColumn({
         )}
       </div>
       <div
-        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none hover:bg-blue-500/30"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整列宽"
+        className="group/colresizer absolute inset-y-0 -right-1.5 z-10 flex w-3 cursor-col-resize touch-none items-stretch justify-center"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           drag.current = e.clientX - width;
@@ -225,7 +228,9 @@ function MillerColumn({
           if (e.currentTarget.hasPointerCapture(e.pointerId))
             resize(Math.max(170, Math.min(600, e.clientX - drag.current)));
         }}
-      />
+      >
+        <span className="my-1 w-[2px] rounded-full bg-transparent transition-colors group-hover/colresizer:bg-blue-500/80" />
+      </div>
     </div>
   );
 }

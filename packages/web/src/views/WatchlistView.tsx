@@ -17,18 +17,32 @@ import {
 } from '@/components/ui/dialog';
 import {
   Table,
+  TableColGroup,
   TableHead,
   TableHeader,
   TableRow,
   TableCell,
   TableBody,
 } from '@/components/ui/table';
+import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
 import { formatBytes, formatCount } from '@/lib/utils';
+
+const WATCHLIST_COLUMNS: readonly ResizableColumnDef[] = [
+  { key: 'name', minWidth: 280 },
+  { key: 'tags', defaultWidth: 240, minWidth: 160 },
+  { key: 'silent', defaultWidth: 154, minWidth: 110 },
+  { key: 'stats', defaultWidth: 156, minWidth: 120 },
+  { key: 'ops', defaultWidth: 230, minWidth: 190 },
+];
 
 export function WatchlistView() {
   const d = useAppDispatch();
   const { items, tagFilter, ready } = useAppSelector((s) => s.watchlist);
   const [target, set] = useState<WatchItem>();
+  const { columns, minTableWidth, setColumnWidth, resetColumn } = useResizableColumns(
+    'watchlist',
+    WATCHLIST_COLUMNS,
+  );
   const tags = useMemo(() => {
     const list = collectTagSuggestions(items).map((s) => s.tag);
     if (items.some((w) => !w.tags.length)) list.push(UNTAGGED_LABEL);
@@ -62,14 +76,32 @@ export function WatchlistView() {
         ))}
       </div>
       <Card className="overflow-auto">
-        <Table className="table-fixed">
+        <Table className="table-fixed" style={{ minWidth: minTableWidth }}>
+          <TableColGroup columns={columns} />
           <TableHeader>
             <TableRow>
-              <TableHead>名称与路径</TableHead>
-              <TableHead className="w-[22%]">Tag 与备注</TableHead>
-              <TableHead className="w-36">静默告警</TableHead>
-              <TableHead className="w-32">容量 / 近 7 天</TableHead>
-              <TableHead className="w-60 text-right">操作</TableHead>
+              {[
+                ['name', '名称与路径', ''],
+                ['tags', 'Tag 与备注', ''],
+                ['silent', '静默告警', ''],
+                ['stats', '容量 / 近 7 天', ''],
+                ['ops', '操作', 'text-right'],
+              ].map(([key, label, cls], idx, arr) => {
+                const col = columns[idx];
+                return (
+                  <TableHead
+                    key={key}
+                    className={cls}
+                    resizable={idx < arr.length - 1}
+                    minWidth={col?.minWidth}
+                    maxWidth={col?.maxWidth}
+                    onResizeWidth={(w) => setColumnWidth(key!, w)}
+                    onResetWidth={() => resetColumn(key!)}
+                  >
+                    {label}
+                  </TableHead>
+                );
+              })}
             </TableRow>
           </TableHeader>
           <TableBody>

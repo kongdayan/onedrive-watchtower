@@ -31,11 +31,22 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableColGroup,
   TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
 import { cn, formatCount, formatTimeShort, formatTimestamp } from '@/lib/utils';
+
+const TEAMS_COLUMNS: readonly ResizableColumnDef[] = [
+  { key: 'time', defaultWidth: 164, minWidth: 130 },
+  { key: 'title', minWidth: 260 },
+  { key: 'status', defaultWidth: 152, minWidth: 120 },
+  { key: 'owner', defaultWidth: 210, minWidth: 140 },
+  { key: 'links', defaultWidth: 252, minWidth: 200 },
+  { key: 'action', defaultWidth: 128, minWidth: 104 },
+];
 
 const GREASYFORK_URL = 'https://greasyfork.org/zh-CN/scripts/593870-teams-transcript-exporter';
 
@@ -70,6 +81,10 @@ export function TeamsMeetingsView() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [bucketFilter, setBucketFilter] = useState('');
+  const { columns, minTableWidth, setColumnWidth, resetColumn } = useResizableColumns(
+    'teams-meetings',
+    TEAMS_COLUMNS,
+  );
 
   useEffect(() => {
     if (!data && !loading) void d(fetchTeamsMeetings());
@@ -163,7 +178,7 @@ export function TeamsMeetingsView() {
             href={GREASYFORK_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border bg-card px-3.5 text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground"
             title="打开 GreasyFork 安装脚本，在 SharePoint 录屏页或 Teams Recap 页一键导出音频/逐字稿"
           >
             油猴下载脚本
@@ -177,7 +192,7 @@ export function TeamsMeetingsView() {
       </div>
 
       {/* KPI Cards (clickable quick filter) */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {kpis.map((k) => {
           const Icon = k.icon;
           const active = statusFilter === k.filter;
@@ -187,8 +202,8 @@ export function TeamsMeetingsView() {
               type="button"
               onClick={() => setStatusFilter(active && k.filter ? '' : k.filter)}
               className={cn(
-                'rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40',
-                active && 'border-primary/50 ring-1 ring-primary/25',
+                'rounded-xl border bg-card px-5 py-4 text-left shadow-xs transition-colors hover:border-border/90 hover:bg-card/80',
+                active && 'border-blue-500/45 bg-blue-500/[0.04]',
               )}
             >
               <div className="sub flex items-center gap-1.5">
@@ -285,15 +300,33 @@ export function TeamsMeetingsView() {
             </div>
           </div>
         ) : (
-          <Table className="table-fixed">
+          <Table className="table-fixed" style={{ minWidth: minTableWidth }}>
+            <TableColGroup columns={columns} />
             <TableHeader>
               <TableRow>
-                <TableHead className="w-36">会议时间 / 时长</TableHead>
-                <TableHead>会议主题</TableHead>
-                <TableHead className="w-36">Transcript 状态</TableHead>
-                <TableHead className="w-44">组织者 / 归属</TableHead>
-                <TableHead className="w-56">在线回放与链接</TableHead>
-                <TableHead className="w-28 text-right">解读</TableHead>
+                {[
+                  ['time', '会议时间 / 时长', ''],
+                  ['title', '会议主题', ''],
+                  ['status', 'Transcript 状态', ''],
+                  ['owner', '组织者 / 归属', ''],
+                  ['links', '在线回放与链接', ''],
+                  ['action', '解读', 'text-right'],
+                ].map(([key, label, cls], idx, arr) => {
+                  const col = columns[idx];
+                  return (
+                    <TableHead
+                      key={key}
+                      className={cls}
+                      resizable={idx < arr.length - 1}
+                      minWidth={col?.minWidth}
+                      maxWidth={col?.maxWidth}
+                      onResizeWidth={(w) => setColumnWidth(key!, w)}
+                      onResetWidth={() => resetColumn(key!)}
+                    >
+                      {label}
+                    </TableHead>
+                  );
+                })}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -347,14 +380,14 @@ export function TeamsMeetingsView() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
                         {playUrl && (
                           <a
                             href={playUrl}
                             target="_blank"
                             rel="noreferrer"
                             title="打开 SharePoint Stream 播放页（配合油猴脚本可下载音频或逐字稿）"
-                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium transition-colors hover:bg-accent"
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium transition-colors hover:bg-accent"
                           >
                             <Play className="size-3 text-blue-500" />
                             回放
@@ -367,7 +400,7 @@ export function TeamsMeetingsView() {
                             target="_blank"
                             rel="noreferrer"
                             title="在浏览器打开 Teams Web Recap 页"
-                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                           >
                             Recap
                             <ExternalLink className="size-2.5 opacity-60" />
@@ -377,6 +410,7 @@ export function TeamsMeetingsView() {
                           <Button
                             size="xs"
                             variant="ghost"
+                            className="shrink-0 px-2"
                             title="复制 SharePoint Transcript API 永久直链"
                             onClick={() => void copyApi(m.transcript_api_url)}
                           >

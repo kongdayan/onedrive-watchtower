@@ -172,7 +172,7 @@ function Source({
           </Button>
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field
           label="数据源名称"
           required
@@ -450,7 +450,7 @@ export function SettingsView() {
 
         <Card className="space-y-4 p-5">
           <h3>分析与内容 Diff</h3>
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {numbers.map(([k, t]) => (
               <label className="text-xs" key={k}>
                 {t}
@@ -665,7 +665,7 @@ export function SettingsView() {
             onChange={(enabled) => patch({ llm: { ...llm, enabled } })}
           />
           <p className="sub">未启用时自动使用本地规则引擎；启用后会将差异片段发送到下方模型服务。</p>
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {llmFields.map((f) => (
               <Field
                 key={f.key}

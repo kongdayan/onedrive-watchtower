@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { TeamMatrixCell } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchTeamMatrix, setMatrixDays } from '@/store/pulseSlice';
@@ -10,12 +10,14 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogTitle, DialogDescription, DialogContent } from '@/components/ui/dialog';
 import {
   Table,
+  TableColGroup,
   TableHeader,
   TableHead,
   TableBody,
   TableRow,
   TableCell,
 } from '@/components/ui/table';
+import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns';
 import { formatTimeShort } from '@/lib/utils';
 export function TeamMatrixView() {
   const d = useAppDispatch();
@@ -24,6 +26,22 @@ export function TeamMatrixView() {
   useEffect(() => {
     void d(fetchTeamMatrix());
   }, [d, days]);
+  const colDefs = useMemo<ResizableColumnDef[]>(
+    () => [
+      { key: '__member__', defaultWidth: 230, minWidth: 160, maxWidth: 420 },
+      ...(data?.tags ?? []).map((t) => ({
+        key: t,
+        defaultWidth: 136,
+        minWidth: 96,
+        maxWidth: 320,
+      })),
+    ],
+    [data?.tags],
+  );
+  const { columns, minTableWidth, setColumnWidth, resetColumn } = useResizableColumns(
+    'team-matrix',
+    colDefs,
+  );
   const lookup = new Map(data?.cells.map((c) => [JSON.stringify([c.member, c.tag]), c]));
   const max = data?.cells.reduce((n, c) => Math.max(n, c.change_count), 1) ?? 1;
   return (
@@ -49,12 +67,31 @@ export function TeamMatrixView() {
       </div>
       <Card className="max-h-[72vh] overflow-auto">
         {data?.members.length && data.tags.length ? (
-          <Table className="table-fixed" style={{ minWidth: 230 + 120 * data.tags.length }}>
+          <Table className="table-fixed" style={{ minWidth: minTableWidth }}>
+            <TableColGroup columns={columns} />
             <TableHeader className="sticky top-0 z-20 bg-muted">
               <TableRow>
-                <TableHead className="sticky left-0 w-56 bg-muted">成员 / 变动总数</TableHead>
-                {data.tags.map((t) => (
-                  <TableHead className="truncate text-center" title={t} key={t}>
+                <TableHead
+                  className="sticky left-0 z-30 bg-muted"
+                  resizable
+                  minWidth={160}
+                  maxWidth={420}
+                  onResizeWidth={(w) => setColumnWidth('__member__', w)}
+                  onResetWidth={() => resetColumn('__member__')}
+                >
+                  成员 / 变动总数
+                </TableHead>
+                {data.tags.map((t, idx) => (
+                  <TableHead
+                    className="text-center"
+                    title={t}
+                    key={t}
+                    resizable={idx < data.tags.length - 1}
+                    minWidth={96}
+                    maxWidth={320}
+                    onResizeWidth={(w) => setColumnWidth(t, w)}
+                    onResetWidth={() => resetColumn(t)}
+                  >
                     {t}
                   </TableHead>
                 ))}
@@ -63,19 +100,19 @@ export function TeamMatrixView() {
             <TableBody>
               {data.members.map((m) => (
                 <TableRow key={m.name}>
-                  <TableCell className="sticky left-0 bg-card">
+                  <TableCell className="sticky left-0 z-10 bg-card">
                     <div className="flex items-center gap-3">
                       <b className="flex-1 truncate" title={m.name}>
                         {m.name}
                       </b>
-                      {m.total_changes}
+                      <span className="sub">{m.total_changes}</span>
                     </div>
                   </TableCell>
                   {data.tags.map((t) => {
                     const c = lookup.get(JSON.stringify([m.name, t]));
                     const level = Math.sqrt((c?.change_count ?? 0) / max);
                     return (
-                      <TableCell key={t} className="p-1">
+                      <TableCell key={t} className="px-2 py-1.5 first:pl-2 last:pr-3">
                         {c?.change_count ? (
                           <button
                             title={m.name + ' · ' + t + ' · ' + c.file_count + ' 个文件'}
