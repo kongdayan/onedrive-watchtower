@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Cloud,
+  FileDiff,
   GitCompareArrows,
   History,
   LoaderCircle,
@@ -13,16 +14,28 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
+export interface SiblingFile {
+  id: number;
+  name: string;
+  ext: string;
+  size: number;
+  modified_by: string;
+  mtime: number;
+}
+
 export interface VersionHistoryRailProps {
   versions: CloudFileVersion[];
+  siblings?: SiblingFile[];
   selectedTargetId: string;
   selectedBaseId: string;
+  compareSiblingId: number | null;
   loading: boolean;
   sharepointReady: boolean;
   error?: string;
   summary?: DiffStructuredSummary | null;
   evictNote?: string;
   onSelectVersion: (targetId: string, baseId: string) => void;
+  onCompareSibling: (siblingId: number) => void;
   onConfigureSharePoint: () => void;
 }
 
@@ -87,17 +100,21 @@ function SummaryBlock({
 
 export function VersionHistoryRail({
   versions,
+  siblings = [],
   selectedTargetId,
   selectedBaseId,
+  compareSiblingId,
   loading,
   sharepointReady,
   error,
   summary,
   evictNote,
   onSelectVersion,
+  onCompareSibling,
   onConfigureSharePoint,
 }: VersionHistoryRailProps) {
   const [customCompare, setCustomCompare] = useState(false);
+  const [showSiblings, setShowSiblings] = useState(false);
 
   const grouped = useMemo(() => {
     const groups: Array<{ label: string; items: Array<{ v: CloudFileVersion; idx: number }> }> = [];
@@ -149,8 +166,8 @@ export function VersionHistoryRail({
                 </div>
                 <div className="space-y-1">
                   {group.items.map(({ v, idx }) => {
-                    const isSelected = v.id === selectedTargetId;
-                    const isBase = v.id === selectedBaseId;
+                    const isSelected = compareSiblingId === null && v.id === selectedTargetId;
+                    const isBase = compareSiblingId === null && v.id === selectedBaseId;
                     const prevVersion = versions[idx + 1];
                     const activeBaseVersion = selectedBaseId
                       ? versions.find((x) => x.id === selectedBaseId)
@@ -220,7 +237,7 @@ export function VersionHistoryRail({
                               <div className="mt-1 text-[10px] text-primary/80">
                                 {activeBaseVersion
                                   ? `对比 v${activeBaseVersion.version_label} → v${v.version_label}`
-                                  : '首个云端版本（无更早记录）'}
+                                  : '云端仅此 1 个版本（无更早历史）'}
                               </div>
                             )}
                           </div>
@@ -236,6 +253,68 @@ export function VersionHistoryRail({
                 </div>
               </div>
             ))}
+
+            {/* When cloud only has v1.0 (e.g. saved as V2.pptx), highlight same-folder siblings for instant V1 vs V2 diff */}
+            {siblings.length > 0 && (versions.length <= 1 || compareSiblingId !== null || showSiblings) && (
+              <div className="space-y-1.5 border-t pt-3">
+                <div className="flex items-center justify-between px-1.5">
+                  <span className="flex items-center gap-1 text-[11px] font-medium text-foreground">
+                    <FileDiff className="size-3.5 text-primary" />
+                    与同目录其他文件对比
+                  </span>
+                  {versions.length > 1 && compareSiblingId === null && (
+                    <button
+                      type="button"
+                      className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                      onClick={() => setShowSiblings(false)}
+                    >
+                      收起
+                    </button>
+                  )}
+                </div>
+                <p className="px-1.5 text-[10px] text-muted-foreground">
+                  适用于另存为 V1 / V2 或归档副本的跨文件左右对比：
+                </p>
+                <div className="space-y-1">
+                  {siblings.slice(0, 8).map((s) => {
+                    const active = compareSiblingId === s.id;
+                    return (
+                      <div
+                        key={s.id}
+                        className={cn(
+                          'rounded-lg border transition-colors',
+                          active
+                            ? 'border-primary/40 bg-primary/8 shadow-2xs'
+                            : 'border-transparent hover:bg-muted/60',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => onCompareSibling(s.id)}
+                          className="flex w-full items-start gap-2 px-2.5 py-1.5 text-left disabled:opacity-60 cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-medium" title={s.name}>
+                              {s.name}
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                              <span className="truncate">{s.modified_by || s.ext.toUpperCase()}</span>
+                              <span className="shrink-0 tabular-nums">{formatBytes(s.size)}</span>
+                            </div>
+                          </div>
+                        </button>
+                        {active && summary && (
+                          <div className="px-2.5 pb-2.5">
+                            <SummaryBlock summary={summary} evictNote={evictNote} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-3 px-1 py-2">
@@ -265,10 +344,21 @@ export function VersionHistoryRail({
         )}
       </div>
 
-      {/* Subtle footer for custom non-adjacent comparison */}
-      {versions.length > 2 && (
-        <div className="shrink-0 border-t bg-background/60 p-2.5">
-          {!customCompare ? (
+      {/* Subtle footer for custom non-adjacent comparison or cross-file diff */}
+      {(versions.length > 2 || (siblings.length > 0 && versions.length > 1 && !showSiblings)) && (
+        <div className="shrink-0 space-y-1 border-t bg-background/60 p-2.5">
+          {siblings.length > 0 && versions.length > 1 && !showSiblings && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="h-7 w-full justify-start text-xs text-muted-foreground"
+              onClick={() => setShowSiblings(true)}
+            >
+              <FileDiff className="size-3.5" />
+              与同目录其他文件对比 ({siblings.length})
+            </Button>
+          )}
+          {versions.length > 2 && (!customCompare ? (
             <Button
               size="xs"
               variant="ghost"
@@ -334,7 +424,7 @@ export function VersionHistoryRail({
                 </Select>
               </div>
             </div>
-          )}
+          ))}
         </div>
       )}
     </aside>

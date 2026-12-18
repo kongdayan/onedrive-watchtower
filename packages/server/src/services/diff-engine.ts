@@ -1126,7 +1126,9 @@ export async function analyzeSharePointVersionDiff({
   const check = isDiffSupported(item.ext, item.size, settings.maxDiffFileSizeMb);
   if (!check.supported) throw new Error(check.reason);
 
-  const versions = await listVersionsFn(siteUrl, guid, sp);
+  const versions = (await listVersionsFn(siteUrl, guid, sp)).map((v) =>
+    v.is_current && !v.modified_by && item.modified_by ? { ...v, modified_by: item.modified_by } : v,
+  );
   if (!versions.length) {
     throw new Error('未在 SharePoint 查询到该文件的版本记录');
   }
@@ -1220,4 +1222,135 @@ export async function analyzeSharePointVersionDiff({
     }
   }
   return result;
+}
+
+export async function compareTwoDocuments({
+  baseItem,
+  targetItem,
+  baseSiteUrl,
+  baseGuid,
+  targetSiteUrl,
+  targetGuid,
+  baseLocalPath,
+  targetLocalPath,
+  settings,
+  evictFn = evictFileToCloud,
+  downloadVersionFn = downloadSharePointVersionBuffer,
+}: {
+  baseItem: DiffItem;
+  targetItem: DiffItem;
+  baseSiteUrl?: string;
+  baseGuid?: string | null;
+  targetSiteUrl?: string;
+  targetGuid?: string | null;
+  baseLocalPath: string | null;
+  targetLocalPath: string | null;
+  settings: AppSettings;
+  evictFn?: typeof evictFileToCloud;
+  downloadVersionFn?: typeof downloadSharePointVersionBuffer;
+}): Promise<DocDiffResult> {
+  const sp = settings.sharepoint;
+  const maxBytes = settings.maxDiffFileSizeMb * 1024 ** 2;
+  const checkBase = isDiffSupported(baseItem.ext, baseItem.size, settings.maxDiffFileSizeMb);
+  if (!checkBase.supported) throw new Error(`参考文件：${checkBase.reason}`);
+  const checkTarget = isDiffSupported(targetItem.ext, targetItem.size, settings.maxDiffFileSizeMb);
+  if (!checkTarget.supported) throw new Error(`目标文件：${checkTarget.reason}`);
+
+  const useSpBase = Boolean(sp?.enabled && sp.credential.trim() && baseSiteUrl && baseGuid);
+  const useSpTarget = Boolean(sp?.enabled && sp.credential.trim() && targetSiteUrl && targetGuid);
+
+  const readBuffer = async (
+    item: DiffItem,
+    useSp: boolean,
+    siteUrl: string | undefined,
+    guid: string | null | undefined,
+    localPath: string | null,
+  ) => {
+    if (useSp && sp && siteUrl && guid) {
+      return downloadVersionFn(
+        siteUrl,
+        guid,
+        {
+          id: 'current',
+          version_label: 'current',
+          is_current: true,
+          created_at: 0,
+          size: item.size,
+          modified_by: item.modified_by,
+          comment: '',
+        },
+        sp,
+        maxBytes,
+      );
+    }
+    const { buffer } = await readAndEvictLocalFile({
+      item,
+      localFilePath: localPath,
+      settings,
+      evictFn,
+    });
+    return buffer;
+  };
+
+  const [baseBuf, targetBuf] = await Promise.all([
+    readBuffer(baseItem, useSpBase, baseSiteUrl, baseGuid, baseLocalPath),
+    readBuffer(targetItem, useSpTarget, targetSiteUrl, targetGuid, targetLocalPath),
+  ]);
+
+  const [baseExtracted, targetExtracted] = await Promise.all([
+    extractDocumentContent(baseItem.ext, baseBuf),
+    extractDocumentContent(targetItem.ext, targetBuf),
+  ]);
+
+  const oldText = baseExtracted.text;
+  const newText = targetExtracted.text;
+  const diff = computeUnifiedDiff(oldText, newText);
+  const splitRows = computeSplitDiffRows(oldText, newText);
+  const sheetDiffs =
+    baseExtracted.parsedSheets?.length || targetExtracted.parsedSheets?.length
+      ? computeSheetDiffs(baseExtracted.parsedSheets, targetExtracted.parsedSheets)
+      : undefined;
+
+  const summary = await generateStructuredSummary({
+    name: `${baseItem.name} → ${targetItem.name}`,
+    path: targetItem.path,
+    modifiedBy: targetItem.modified_by,
+    oldText,
+    newText,
+    diffLines: diff.diff_lines,
+    addedLines: diff.added_lines,
+    removedLines: diff.removed_lines,
+    sheetDiffs,
+    llmConfig: settings.llm,
+  });
+
+  const nowTs = Math.floor(Date.now() / 1000);
+  return {
+    item_id: targetItem.id,
+    name: targetItem.name,
+    path: targetItem.path,
+    ext: targetItem.ext,
+    size: targetItem.size,
+    modified_by: targetItem.modified_by,
+    analyzed_at: nowTs,
+    source: useSpBase && useSpTarget ? 'sharepoint' : 'local',
+    left_version_label: baseItem.name,
+    right_version_label: targetItem.name,
+    previous_analyzed_at: null,
+    previous_modified_by: baseItem.modified_by,
+    ...diff,
+    split_rows: splitRows,
+    old_text: oldText.slice(0, PREVIEW_CACHE_LIMIT),
+    new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
+    ...(targetExtracted.sheets ? { sheets: targetExtracted.sheets } : {}),
+    ...(sheetDiffs ? { sheet_diffs: sheetDiffs } : {}),
+    excerpt: newText.slice(0, 1200),
+    summary,
+    was_cloud_only: false,
+    evicted_after_read: false,
+    evict_note:
+      useSpBase && useSpTarget
+        ? `跨文件云端内存对比（${baseItem.name} → ${targetItem.name}，零本地下载）`
+        : `跨文件对比（${baseItem.name} → ${targetItem.name}）`,
+  };
 }

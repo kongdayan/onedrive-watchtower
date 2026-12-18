@@ -45,6 +45,7 @@ function Content({
   const [versionsError, setVersionsError] = useState('');
   const [selectedBaseId, setSelectedBaseId] = useState('');
   const [selectedTargetId, setSelectedTargetId] = useState('current');
+  const [compareSiblingId, setCompareSiblingId] = useState<number | null>(null);
   const [mode, setMode] = useState<'diff' | 'preview'>(
     initialTab === 'preview' ? 'preview' : 'diff',
   );
@@ -72,6 +73,7 @@ function Content({
       mode?: 'auto' | 'sharepoint' | 'local';
       base_version_id?: string;
       target_version_id?: string;
+      compare_item_id?: number;
     }) => {
       setBusyMode('analyze');
       setError('');
@@ -91,7 +93,7 @@ function Content({
         setMeta((prev) => ({
           ...(prev ?? { supported: true }),
           supported: true,
-          result: res,
+          result: opts?.compare_item_id ? prev?.result ?? null : res,
           has_snapshot: true,
           snapshot_updated_at: res.analyzed_at,
         }));
@@ -112,6 +114,7 @@ function Content({
     setVersions([]);
     setSelectedBaseId('');
     setSelectedTargetId('current');
+    setCompareSiblingId(null);
     setDiffResult(null);
     setPreviewResult(null);
     api
@@ -233,6 +236,7 @@ function Content({
   };
 
   function handleSelectVersion(targetId: string, baseId: string) {
+    setCompareSiblingId(null);
     setSelectedTargetId(targetId);
     setSelectedBaseId(baseId);
     setMode('diff');
@@ -243,7 +247,17 @@ function Content({
     });
   }
 
+  function handleCompareSibling(siblingId: number) {
+    setCompareSiblingId(siblingId);
+    setMode('diff');
+    void runAnalyze({ compare_item_id: siblingId });
+  }
+
   function handleRefresh() {
+    if (compareSiblingId !== null) {
+      void runAnalyze({ compare_item_id: compareSiblingId });
+      return;
+    }
     if (meta?.sharepoint_ready) {
       void runAnalyze({
         mode: 'sharepoint',
@@ -512,14 +526,17 @@ function Content({
         {meta?.supported && showRail && (
           <VersionHistoryRail
             versions={versions}
+            siblings={meta.siblings}
             selectedTargetId={selectedTargetId}
             selectedBaseId={selectedBaseId}
+            compareSiblingId={compareSiblingId}
             loading={busyMode !== null}
             sharepointReady={Boolean(meta.sharepoint_ready)}
             error={versionsError}
             summary={diffResult?.summary}
             evictNote={diffResult?.evict_note ?? previewResult?.evict_note}
             onSelectVersion={handleSelectVersion}
+            onCompareSibling={handleCompareSibling}
             onConfigureSharePoint={goConfigureSharePoint}
           />
         )}

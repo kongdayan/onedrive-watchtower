@@ -241,7 +241,7 @@ export async function listSharePointVersions(
 
   const [currentRes, versionsRes] = await Promise.all([
     spFetch(
-      `${base}/_api/web/GetFileById('${cleanGuid}')?$select=UIVersionLabel,TimeLastModified,Length,Name,ServerRelativeUrl,ModifiedBy/Title&$expand=ModifiedBy`,
+      `${base}/_api/web/GetFileById('${cleanGuid}')?$select=UIVersionLabel,TimeLastModified,Length,Name,ServerRelativeUrl,ModifiedBy/Title,Author/Title&$expand=ModifiedBy,Author`,
       site.origin,
       config,
     ),
@@ -254,6 +254,11 @@ export async function listSharePointVersions(
 
   const currentData = unwrapOData(await currentRes.json());
   const modifiedByObj = currentData.ModifiedBy as Record<string, unknown> | undefined;
+  const authorObj = currentData.Author as Record<string, unknown> | undefined;
+  const currentModifier =
+    (typeof modifiedByObj?.Title === 'string' && modifiedByObj.Title) ||
+    (typeof authorObj?.Title === 'string' && authorObj.Title) ||
+    '';
   const currentVersion: CloudFileVersion = {
     id: 'current',
     version_label:
@@ -263,7 +268,7 @@ export async function listSharePointVersions(
     is_current: true,
     created_at: parseIsoTimestamp(currentData.TimeLastModified),
     size: Number(currentData.Length) || 0,
-    modified_by: typeof modifiedByObj?.Title === 'string' ? modifiedByObj.Title : '',
+    modified_by: currentModifier,
     comment: '当前最新版本',
     url: typeof currentData.ServerRelativeUrl === 'string' ? currentData.ServerRelativeUrl : undefined,
   };

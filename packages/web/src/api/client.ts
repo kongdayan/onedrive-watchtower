@@ -115,6 +115,14 @@ export const api = {
       snapshot_updated_at?: number | null;
       sharepoint_ready?: boolean;
       sharepoint_site_url?: string;
+      siblings?: Array<{
+        id: number;
+        name: string;
+        ext: string;
+        size: number;
+        modified_by: string;
+        mtime: number;
+      }>;
     }>('diff/' + id),
   versions: (id: number) => request<CloudVersionsResponse>('diff/' + id + '/versions'),
   preview: (id: number) => request<DocPreviewResult>('preview/' + id, 'POST'),
@@ -124,6 +132,7 @@ export const api = {
       mode?: 'auto' | 'sharepoint' | 'local';
       base_version_id?: string;
       target_version_id?: string;
+      compare_item_id?: number;
     },
   ) => request<DocDiffResult>('diff/' + id + '/analyze', 'POST', body),
   digest: (body: DigestRequest) => request<DigestResponse>('digest/generate', 'POST', body),

@@ -26,6 +26,7 @@ import { computeTagPulse, computeTeamFocusMatrix } from '../services/analytics.j
 import {
   analyzeDocumentDiff,
   analyzeSharePointVersionDiff,
+  compareTwoDocuments,
   getCachedDiffResult,
   isDiffSupported,
   previewDocument,
@@ -405,6 +406,28 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
               siteUrl &&
               fileGuid,
           );
+          const siblings = detail.item.parent_id
+            ? (
+                metaDb
+                  .prepare(
+                    `SELECT id, name, ext, size, modified_by, mtime
+                     FROM items
+                     WHERE parent_id=? AND is_folder=0 AND id<>?
+                     ORDER BY (lower(ext)=lower(?)) DESC, mtime DESC, name COLLATE NOCASE
+                     LIMIT 40`,
+                  )
+                  .all(detail.item.parent_id, itemId, detail.item.ext) as Array<{
+                  id: number;
+                  name: string;
+                  ext: string;
+                  size: number;
+                  modified_by: string;
+                  mtime: number;
+                }>
+              )
+                .filter((s) => isDiffSupported(s.ext, s.size, settings.maxDiffFileSizeMb).supported)
+                .slice(0, 20)
+            : [];
           return {
             result,
             supported: support.supported,
@@ -423,6 +446,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
             snapshot_updated_at: typeof snap?.updated_at === 'number' ? snap.updated_at : null,
             sharepoint_ready: spReady,
             sharepoint_site_url: siteUrl || undefined,
+            siblings,
           };
         },
         true,
@@ -539,10 +563,16 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
 
   app.post<{
     Params: { itemId: string };
-    Body?: { mode?: 'auto' | 'sharepoint' | 'local'; base_version_id?: string; target_version_id?: string };
+    Body?: {
+      mode?: 'auto' | 'sharepoint' | 'local';
+      base_version_id?: string;
+      target_version_id?: string;
+      compare_item_id?: number;
+    };
   }>('/api/diff/:itemId/analyze', async (req, reply) => {
     const itemId = positiveInt(req.params.itemId);
     if (!itemId) return reply.code(400).send({ message: '无效的文件 ID' });
+    const compareItemId = positiveInt(req.body?.compare_item_id);
     const prepared = withMetaDb(metaDbPath, (metaDb) =>
       withStateDb(
         stateDbPath,
@@ -556,7 +586,28 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
             .get(detail.item.scope_key);
           const siteUrl = typeof scopeRow?.web_url === 'string' ? scopeRow.web_url : '';
           const guid = extractSharePointGuid(detail.item.etag);
-          return { item: detail.item, settings, localFilePath, siteUrl, guid };
+
+          let compare: {
+            item: typeof detail.item;
+            localFilePath: string | null;
+            siteUrl: string;
+            guid: string | null;
+          } | null = null;
+          if (compareItemId) {
+            const cmpDetail = queryItemDetail(metaDb, stateDb, compareItemId);
+            if (cmpDetail && !cmpDetail.item.is_folder) {
+              const cmpScope = metaDb
+                .prepare('SELECT web_url FROM scopes WHERE scope_key=?')
+                .get(cmpDetail.item.scope_key);
+              compare = {
+                item: cmpDetail.item,
+                localFilePath: resolveLocalFilePath(settings, metaDb, compareItemId),
+                siteUrl: typeof cmpScope?.web_url === 'string' ? cmpScope.web_url : '',
+                guid: extractSharePointGuid(cmpDetail.item.etag),
+              };
+            }
+          }
+          return { item: detail.item, settings, localFilePath, siteUrl, guid, compare };
         },
         true,
       ),
@@ -565,6 +616,45 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (prepared.item.is_folder) {
       return reply.code(400).send({ message: '文件夹不支持正文内容对比' });
     }
+    const diffItem = {
+      id: prepared.item.id,
+      name: prepared.item.name,
+      path: prepared.item.path ?? '/' + prepared.item.name,
+      ext: prepared.item.ext,
+      size: prepared.item.size,
+      modified_by: prepared.item.modified_by,
+      content_hash: prepared.item.content_hash,
+    };
+
+    if (compareItemId) {
+      if (!prepared.compare) {
+        return reply.code(404).send({ message: '未找到要对比的参考文件' });
+      }
+      try {
+        return await compareTwoDocuments({
+          baseItem: {
+            id: prepared.compare.item.id,
+            name: prepared.compare.item.name,
+            path: prepared.compare.item.path ?? '/' + prepared.compare.item.name,
+            ext: prepared.compare.item.ext,
+            size: prepared.compare.item.size,
+            modified_by: prepared.compare.item.modified_by,
+            content_hash: prepared.compare.item.content_hash,
+          },
+          targetItem: diffItem,
+          baseSiteUrl: prepared.compare.siteUrl,
+          baseGuid: prepared.compare.guid,
+          targetSiteUrl: prepared.siteUrl,
+          targetGuid: prepared.guid,
+          baseLocalPath: prepared.compare.localFilePath,
+          targetLocalPath: prepared.localFilePath,
+          settings: prepared.settings,
+        });
+      } catch (error) {
+        return reply.code(400).send({ message: errorMessage(error, '跨文件对比失败') });
+      }
+    }
+
     const mode = req.body?.mode ?? 'auto';
     const baseVersionId = stringParam(req.body?.base_version_id) || undefined;
     const targetVersionId = stringParam(req.body?.target_version_id) || undefined;
@@ -578,16 +668,6 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       mode === 'sharepoint' ||
       Boolean(baseVersionId || targetVersionId) ||
       (mode === 'auto' && canSharePoint);
-
-    const diffItem = {
-      id: prepared.item.id,
-      name: prepared.item.name,
-      path: prepared.item.path ?? '/' + prepared.item.name,
-      ext: prepared.item.ext,
-      size: prepared.item.size,
-      modified_by: prepared.item.modified_by,
-      content_hash: prepared.item.content_hash,
-    };
 
     const stateDb = openStateDb(stateDbPath, false);
     try {
