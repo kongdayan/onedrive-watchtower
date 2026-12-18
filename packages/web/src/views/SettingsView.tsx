@@ -278,7 +278,7 @@ function RootFolderPicker({
     <div className="space-y-2 rounded-lg border bg-muted/20 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-medium text-foreground">索引顶层文件夹</span>
+          <span className="font-medium text-foreground">同步范围（顶层文件夹）</span>
           <span className="text-muted-foreground">
             {selected.length === 0
               ? '当前：全部顶层目录（不限）'
@@ -734,7 +734,7 @@ export function SettingsView() {
             onClick={rebuild}
           >
             <RefreshCw className={rebuilding ? 'animate-spin' : ''} />
-            立即重建目录快照
+            重新扫描云盘目录
           </Button>
           <span className="sub">
             {draft
@@ -768,7 +768,7 @@ export function SettingsView() {
             ))}
           </div>
           <Toggle
-            label="本地回退读取云端文件后，自动释放回仅云端"
+            label="阅读云端文件后自动释放本地空间（阅后即焚）"
             checked={config.autoEvictAfterDiff}
             onChange={(autoEvictAfterDiff) => patch({ autoEvictAfterDiff })}
           />
@@ -1068,7 +1068,7 @@ export function SettingsView() {
               系统运行状态与诊断
             </h3>
             <Badge variant={sseConnected && watcher?.online ? 'success' : 'warning'}>
-              {sseConnected && watcher?.online ? '监听在线' : '等待连接'}
+              {sseConnected && watcher?.online ? '实时同步中' : '同步连接中'}
             </Badge>
           </div>
           {perf && (
@@ -1119,7 +1119,7 @@ export function SettingsView() {
           )}
           <div className="heading">
             <p className="sub">
-              向本地通知通道发送一条模拟关注事件，用于验证右上角弹窗与铃铛未读联动。
+              发送一条模拟变动提醒，测试右上角弹窗与未读红点是否正常。
             </p>
             <TestPush label="测试通知" />
           </div>

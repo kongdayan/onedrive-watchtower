@@ -1,24 +1,36 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  Activity,
   Clock,
   Cloud,
   Columns2,
+  Compass,
   Database,
   ExternalLink,
   Eye,
   FileText,
   FolderTree,
+  Grid2X2,
   LoaderCircle,
+  NotebookText,
   Search,
+  Settings2,
   Sparkles,
   Star,
   Video,
   X,
+  Zap,
 } from 'lucide-react';
 import type { TeamsMeetingRecord, TreeItem } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, openPreview, setActiveView, setSearchOpen } from '@/store/appSlice';
+import {
+  openDiff,
+  openWatch,
+  setActiveView,
+  setSearchOpen,
+  type View,
+} from '@/store/appSlice';
 import { jumpToItem, smartSearch } from '@/store/finderSlice';
 import { fetchTeamsMeetings, openTeamsMeeting } from '@/store/teamsSlice';
 import { FileIcon } from '@/components/Common';
@@ -30,6 +42,23 @@ import { canDiff, cn, formatBytes } from '@/lib/utils';
 type ScopeTab = 'all' | 'files' | 'teams';
 
 const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
+
+const VIEW_COMMANDS: Array<{
+  view: View;
+  label: string;
+  keywords: string;
+  shortcut: string;
+  icon: typeof Activity;
+}> = [
+  { view: 'pulse', label: '业务脉搏', keywords: 'pulse 脉搏 tag 首页 概览', shortcut: 'G P', icon: Activity },
+  { view: 'matrix', label: '团队热力矩阵', keywords: 'matrix 热力 矩阵 成员 团队', shortcut: 'G M', icon: Grid2X2 },
+  { view: 'updates', label: '实时更新流', keywords: 'updates live 实时 更新 动态 流', shortcut: 'G U', icon: Zap },
+  { view: 'digest', label: '周报 / 简报', keywords: 'digest 周报 简报 晨会 汇报', shortcut: 'G D', icon: NotebookText },
+  { view: 'finder', label: 'OneDrive 云盘', keywords: 'finder onedrive 云盘 目录 文件', shortcut: 'G F', icon: FolderTree },
+  { view: 'teams', label: 'Teams 会议', keywords: 'teams 会议 录屏 逐字稿 transcript', shortcut: 'G T', icon: Video },
+  { view: 'watchlist', label: '已关注列表', keywords: 'watchlist 关注 收藏 tag 管理', shortcut: 'G W', icon: Star },
+  { view: 'settings', label: '数据源与配置', keywords: 'settings 配置 设置 路径 sharepoint', shortcut: 'G S', icon: Settings2 },
+];
 
 function formatMeetingTime(iso: string, ms: number): string {
   const ts = ms || (iso ? Date.parse(iso) : 0);
@@ -53,6 +82,7 @@ function statusBadge(status: TeamsMeetingRecord['transcript_status']) {
 }
 
 type FlatRow =
+  | { kind: 'view'; id: string; command: (typeof VIEW_COMMANDS)[number] }
   | { kind: 'file'; id: string; item: TreeItem }
   | { kind: 'team'; id: string; meeting: TeamsMeetingRecord };
 
@@ -72,12 +102,13 @@ export function GlobalSearchDialog() {
   const [activeIdx, setActiveIdx] = useState(0);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLElement>());
   const reqSeq = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     if (!teamsList.length) void d(fetchTeamsMeetings());
-    requestAnimationFrame(() => inputRef.current?.focus());
+    requestAnimationFrame(() => inputRef.current?.select());
   }, [open, teamsList.length, d]);
 
   useEffect(() => {
@@ -113,11 +144,21 @@ export function GlobalSearchDialog() {
     return () => clearTimeout(timer);
   }, [open, query]);
 
+  const trimmed = query.trim();
   const showFiles = tab === 'all' || tab === 'files';
   const showTeams = tab === 'all' || tab === 'teams';
 
+  const matchedViews = useMemo(() => {
+    if (!trimmed || tab !== 'all') return [];
+    const q = trimmed.toLowerCase();
+    return VIEW_COMMANDS.filter(
+      (v) => v.label.toLowerCase().includes(q) || v.keywords.toLowerCase().includes(q),
+    );
+  }, [trimmed, tab]);
+
   const flatRows = useMemo<FlatRow[]>(() => {
     const out: FlatRow[] = [];
+    for (const command of matchedViews) out.push({ kind: 'view', id: `v:${command.view}`, command });
     if (showFiles) {
       for (const item of fileResults) out.push({ kind: 'file', id: `f:${item.id}`, item });
     }
@@ -125,19 +166,42 @@ export function GlobalSearchDialog() {
       for (const meeting of teamResults) out.push({ kind: 'team', id: `t:${meeting.id}`, meeting });
     }
     return out;
-  }, [showFiles, showTeams, fileResults, teamResults]);
+  }, [matchedViews, showFiles, showTeams, fileResults, teamResults]);
 
-  function close() {
+  const activeRow = flatRows[activeIdx];
+
+  useEffect(() => {
+    if (!activeRow) return;
+    const node = rowRefs.current.get(activeRow.id);
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeRow]);
+
+  function dismissOverlays(keep?: 'diff' | 'teams') {
     d(setSearchOpen(false));
+    d(openWatch(null));
+    if (keep !== 'diff') d(openDiff(null));
+    if (keep !== 'teams') d(openTeamsMeeting(null));
+  }
+
+  function openView(view: View) {
+    dismissOverlays();
+    d(setActiveView(view));
   }
 
   function openFileLocation(item: TreeItem) {
-    close();
+    dismissOverlays();
     d(jumpToItem(item.id));
   }
 
+  function openFileInspect(item: TreeItem, tabMode: 'diff' | 'preview') {
+    dismissOverlays('diff');
+    d(openDiff({ id: item.id, tab: tabMode, path: item.path }));
+  }
+
   function openMeetingDetail(meeting: TeamsMeetingRecord) {
-    close();
+    dismissOverlays('teams');
     d(openTeamsMeeting(meeting.id));
   }
 
@@ -153,21 +217,21 @@ export function GlobalSearchDialog() {
       const current = flatRows[activeIdx];
       if (!current) return;
       e.preventDefault();
-      if (current.kind === 'file') openFileLocation(current.item);
+      if (current.kind === 'view') openView(current.command.view);
+      else if (current.kind === 'file') openFileLocation(current.item);
       else openMeetingDetail(current.meeting);
     }
   }
 
-  const trimmed = query.trim();
   const visibleFiles = showFiles ? fileResults : [];
   const visibleTeams = showTeams ? teamResults : [];
 
   return (
     <Dialog open={open} onOpenChange={(v) => d(setSearchOpen(v))}>
       <DialogContent className="flex max-h-[82vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogTitle className="sr-only">全局快速搜索 OneDrive 文件与 Teams 会议</DialogTitle>
+        <DialogTitle className="sr-only">全局快速搜索 OneDrive 文件、Teams 会议与页面</DialogTitle>
         <DialogDescription className="sr-only">
-          跨云盘目录索引与本地 Teams 会议记录、逐字稿的实时统一搜索
+          跨云盘目录索引、本地 Teams 会议逐字稿与页面导航的实时命令面板
         </DialogDescription>
 
         {/* Search Input Header */}
@@ -181,10 +245,14 @@ export function GlobalSearchDialog() {
             ref={inputRef}
             id="command-search-input"
             type="text"
+            role="combobox"
+            aria-expanded={flatRows.length > 0}
+            aria-controls="command-search-listbox"
+            aria-activedescendant={activeRow ? `cmd-opt-${activeRow.id}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="搜索 OneDrive 文件/目录、Teams 会议主题或逐字稿…"
+            placeholder="搜索 OneDrive 文件/目录、Teams 会议或输入页面名跳转…"
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             autoComplete="off"
           />
@@ -205,10 +273,10 @@ export function GlobalSearchDialog() {
 
         {/* Scope Filter Pills */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-4 py-2 text-xs">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5" role="tablist" aria-label="搜索范围">
             {(
               [
-                ['all', `全部${trimmed ? ` (${fileResults.length + teamResults.length})` : ''}`],
+                ['all', `全部${trimmed ? ` (${matchedViews.length + fileResults.length + teamResults.length})` : ''}`],
                 ['files', `OneDrive 云盘${trimmed ? ` (${fileResults.length})` : ''}`],
                 ['teams', `Teams 会议${trimmed ? ` (${teamResults.length})` : ''}`],
               ] as const
@@ -216,6 +284,8 @@ export function GlobalSearchDialog() {
               <button
                 key={key}
                 type="button"
+                role="tab"
+                aria-selected={tab === key}
                 onClick={() => {
                   setTab(key);
                   setActiveIdx(0);
@@ -232,23 +302,28 @@ export function GlobalSearchDialog() {
             ))}
           </div>
           <span className="text-[11px] text-muted-foreground">
-            {elapsedMs !== null ? `耗时 ${elapsedMs} ms · ` : ''}↑↓ 选择 · ↵ 打开
+            {elapsedMs !== null ? `耗时 ${elapsedMs} ms · ` : ''}↑↓ 选择 · ↵ 打开 · Esc 关闭
           </span>
         </div>
 
         {/* Results / Quick Commands Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <div
+          id="command-search-listbox"
+          role="listbox"
+          aria-label="搜索结果"
+          className="min-h-0 flex-1 overflow-y-auto p-3"
+        >
           {!trimmed ? (
             <div className="space-y-4">
               <div>
                 <p className="mb-2 px-2 text-[11px] font-medium text-muted-foreground">
-                  快捷索引入口
+                  快捷入口
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => {
-                      close();
+                      dismissOverlays();
                       d(setActiveView('finder'));
                       d(smartSearch({ mode: 'recent' }));
                     }}
@@ -260,7 +335,7 @@ export function GlobalSearchDialog() {
                   <button
                     type="button"
                     onClick={() => {
-                      close();
+                      dismissOverlays();
                       d(setActiveView('finder'));
                       d(smartSearch({ mode: 'large' }));
                     }}
@@ -271,14 +346,11 @@ export function GlobalSearchDialog() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      close();
-                      d(setActiveView('teams'));
-                    }}
+                    onClick={() => openView('updates')}
                     className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-left text-xs font-medium transition-colors hover:bg-accent"
                   >
-                    <Video className="size-4 shrink-0 text-indigo-500" />
-                    <span>全部 Teams 会议 ({teamsList.length})</span>
+                    <Zap className="size-4 shrink-0 text-emerald-500" />
+                    <span>实时更新流</span>
                   </button>
                 </div>
               </div>
@@ -294,7 +366,7 @@ export function GlobalSearchDialog() {
                         key={w.id}
                         type="button"
                         onClick={() => {
-                          close();
+                          dismissOverlays();
                           d(jumpToItem(w.item_id));
                         }}
                         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted"
@@ -348,10 +420,60 @@ export function GlobalSearchDialog() {
             </div>
           ) : flatRows.length === 0 && !loading ? (
             <div className="py-12 text-center text-xs text-muted-foreground">
-              没有找到匹配「{trimmed}」的 OneDrive 文件或 Teams 会议记录
+              没有找到匹配「{trimmed}」的文件、会议记录或页面
             </div>
           ) : (
             <div className="space-y-4">
+              {matchedViews.length > 0 && (
+                <div>
+                  <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
+                    <Compass className="size-3.5" />
+                    页面直达（{matchedViews.length}）
+                  </div>
+                  <div className="space-y-0.5">
+                    {matchedViews.map((cmd) => {
+                      const rowId = `v:${cmd.view}`;
+                      const rowIdx = flatRows.findIndex((r) => r.id === rowId);
+                      const isActive = rowIdx === activeIdx;
+                      const Icon = cmd.icon;
+                      return (
+                        <div
+                          key={cmd.view}
+                          id={`cmd-opt-${rowId}`}
+                          ref={(el) => {
+                            if (el) rowRefs.current.set(rowId, el);
+                            else rowRefs.current.delete(rowId);
+                          }}
+                          role="option"
+                          aria-selected={isActive}
+                          tabIndex={0}
+                          onMouseEnter={() => setActiveIdx(rowIdx)}
+                          onClick={() => openView(cmd.view)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openView(cmd.view);
+                            }
+                          }}
+                          className={cn(
+                            'flex cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                            isActive ? 'bg-blue-500/12' : 'hover:bg-muted',
+                          )}
+                        >
+                          <div className="flex items-center gap-2">
+                            <Icon className="size-4 text-blue-500" />
+                            <span className="font-medium">前往 {cmd.label}</span>
+                          </div>
+                          <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {cmd.shortcut}
+                          </kbd>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {visibleFiles.length > 0 && (
                 <div>
                   <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
@@ -360,13 +482,20 @@ export function GlobalSearchDialog() {
                   </div>
                   <div className="space-y-0.5">
                     {visibleFiles.map((item) => {
-                      const rowIdx = flatRows.findIndex((r) => r.id === `f:${item.id}`);
+                      const rowId = `f:${item.id}`;
+                      const rowIdx = flatRows.findIndex((r) => r.id === rowId);
                       const isActive = rowIdx === activeIdx;
                       const diffable = !item.is_folder && canDiff(item, maxDiffMb);
                       return (
                         <div
                           key={item.id}
-                          role="button"
+                          id={`cmd-opt-${rowId}`}
+                          ref={(el) => {
+                            if (el) rowRefs.current.set(rowId, el);
+                            else rowRefs.current.delete(rowId);
+                          }}
+                          role="option"
+                          aria-selected={isActive}
                           tabIndex={0}
                           onMouseEnter={() => setActiveIdx(rowIdx)}
                           onClick={() => openFileLocation(item)}
@@ -402,8 +531,7 @@ export function GlobalSearchDialog() {
                                 className="h-7 px-2 text-[11px]"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  close();
-                                  d(openPreview(item.id));
+                                  openFileInspect(item, 'preview');
                                 }}
                               >
                                 <Eye className="size-3" />
@@ -416,8 +544,7 @@ export function GlobalSearchDialog() {
                                 className="h-7 px-2 text-[11px]"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  close();
-                                  d(openDiff(item.id));
+                                  openFileInspect(item, 'diff');
                                 }}
                               >
                                 <Columns2 className="size-3" />
@@ -443,13 +570,20 @@ export function GlobalSearchDialog() {
                   </div>
                   <div className="space-y-0.5">
                     {visibleTeams.map((m) => {
-                      const rowIdx = flatRows.findIndex((r) => r.id === `t:${m.id}`);
+                      const rowId = `t:${m.id}`;
+                      const rowIdx = flatRows.findIndex((r) => r.id === rowId);
                       const isActive = rowIdx === activeIdx;
                       const playUrl = m.recording_share_url || m.recording_web_url;
                       return (
                         <div
                           key={m.id}
-                          role="button"
+                          id={`cmd-opt-${rowId}`}
+                          ref={(el) => {
+                            if (el) rowRefs.current.set(rowId, el);
+                            else rowRefs.current.delete(rowId);
+                          }}
+                          role="option"
+                          aria-selected={isActive}
                           tabIndex={0}
                           onMouseEnter={() => setActiveIdx(rowIdx)}
                           onClick={() => openMeetingDetail(m)}

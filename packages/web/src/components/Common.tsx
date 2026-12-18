@@ -11,8 +11,9 @@ import {
 import { getPrimaryAction, type PrimaryAction } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, openPreview, toast } from '@/store/appSlice';
+import { openDiff, openPreview, openWatch, toast } from '@/store/appSlice';
 import { jumpToItem } from '@/store/finderSlice';
+import { openTeamsMeeting } from '@/store/teamsSlice';
 import { cn } from '@/lib/utils';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -142,9 +143,18 @@ export function Action({ actions }: { actions: string[] }) {
 export function Jump({ id }: { id: number }) {
   const d = useAppDispatch();
   return (
-    <Button size="xs" variant="ghost" onClick={() => d(jumpToItem(id))}>
+    <Button
+      size="xs"
+      variant="ghost"
+      onClick={() => {
+        d(openDiff(null));
+        d(openTeamsMeeting(null));
+        d(openWatch(null));
+        d(jumpToItem(id));
+      }}
+    >
       <LocateFixed />
-      定位分栏
+      定位到云盘
     </Button>
   );
 }

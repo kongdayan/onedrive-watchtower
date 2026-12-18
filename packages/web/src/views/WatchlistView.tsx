@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FolderPlus, Zap } from 'lucide-react';
 import { UNTAGGED_LABEL, type WatchItem } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { removeWatch, setTagFilter, fetchWatchlist } from '@/store/watchlistSlice';
+import { defaultFilters, setFilters } from '@/store/updatesSlice';
 import { openWatch, setActiveView } from '@/store/appSlice';
 import { Empty, FileIcon, Jump, Tags } from '@/components/Common';
 import { collectTagSuggestions } from '@/lib/tags';
@@ -28,11 +30,11 @@ import { useResizableColumns, type ResizableColumnDef } from '@/lib/tableColumns
 import { formatBytes, formatCount } from '@/lib/utils';
 
 const WATCHLIST_COLUMNS: readonly ResizableColumnDef[] = [
-  { key: 'name', minWidth: 280 },
-  { key: 'tags', defaultWidth: 240, minWidth: 160 },
-  { key: 'silent', defaultWidth: 154, minWidth: 110 },
-  { key: 'stats', defaultWidth: 156, minWidth: 120 },
-  { key: 'ops', defaultWidth: 230, minWidth: 190 },
+  { key: 'name', minWidth: 260 },
+  { key: 'tags', defaultWidth: 230, minWidth: 150 },
+  { key: 'silent', defaultWidth: 150, minWidth: 110 },
+  { key: 'stats', defaultWidth: 152, minWidth: 118 },
+  { key: 'ops', defaultWidth: 288, minWidth: 236 },
 ];
 
 export function WatchlistView() {
@@ -54,13 +56,61 @@ export function WatchlistView() {
     return w.tags.includes(tagFilter);
   });
 
+  const goLiveUpdates = useCallback(
+    (specificTag?: string) => {
+      const targetTag = specificTag ?? tagFilter;
+      if (targetTag) {
+        d(setFilters({ ...defaultFilters, tag: targetTag }));
+      } else {
+        d(setFilters({ ...defaultFilters, watchedOnly: true }));
+      }
+      d(setActiveView('updates'));
+    },
+    [d, tagFilter],
+  );
+
+  // Single-key `U` shortcut inside Watchlist jumps straight to Live Updates (keeping active Tag filter)
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      )
+        return;
+      if (e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        goLiveUpdates();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [goLiveUpdates]);
+
   return (
     <div className="page">
       <div className="heading">
         <h2>已关注列表 · {filtered.length}</h2>
-        <Button size="sm" onClick={() => d(setActiveView('finder'))}>
-          前往目录添加关注
-        </Button>
+        <div className="line">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => goLiveUpdates()}
+            title="快捷键 U：直接前往实时更新流（自动带入当前筛选 Tag）"
+          >
+            <Zap className="size-3.5 text-blue-500" />
+            {tagFilter ? `查看「${tagFilter}」更新流` : '查看已关注更新流'}
+            <kbd className="ml-1 rounded border bg-muted px-1 py-px font-mono text-[10px] text-muted-foreground">
+              U
+            </kbd>
+          </Button>
+          <Button size="sm" onClick={() => d(setActiveView('finder'))}>
+            <FolderPlus className="size-3.5" />
+            去云盘添加关注
+          </Button>
+        </div>
       </div>
       <div className="line">
         {['', ...tags].map((t) => (
@@ -84,7 +134,7 @@ export function WatchlistView() {
                 ['name', '名称与路径', ''],
                 ['tags', 'Tag 与备注', ''],
                 ['silent', '静默告警', ''],
-                ['stats', '容量 / 近 7 天', ''],
+                ['stats', '体积 / 近 7 天', ''],
                 ['ops', '操作', 'text-right'],
               ].map(([key, label, cls], idx, arr) => {
                 const col = columns[idx];
@@ -144,7 +194,20 @@ export function WatchlistView() {
                   </p>
                 </TableCell>
                 <TableCell>
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-0.5">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      title={
+                        w.tags[0]
+                          ? `前往实时更新流查看「${w.tags[0]}」动态`
+                          : '前往实时更新流查看已关注动态'
+                      }
+                      onClick={() => goLiveUpdates(w.tags[0] ?? '')}
+                    >
+                      <Zap className="size-3 text-blue-500" />
+                      动态
+                    </Button>
                     <Jump id={w.item_id} />
                     <Button size="xs" variant="ghost" onClick={() => d(openWatch(w))}>
                       编辑

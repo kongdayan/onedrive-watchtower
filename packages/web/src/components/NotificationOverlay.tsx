@@ -36,8 +36,8 @@ function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () =
       {!e.tombstoned && (
         <div className="flex flex-wrap gap-2" onClick={onInteract}>
           <Jump id={e.item_id} />
-          {!e.is_folder && <Preview id={e.item_id} />}
-          {!e.is_folder && <Diff id={e.item_id} />}
+          {!e.is_folder && <Preview id={e.item_id} path={e.path} />}
+          {!e.is_folder && <Diff id={e.item_id} path={e.path} />}
         </div>
       )}
     </div>

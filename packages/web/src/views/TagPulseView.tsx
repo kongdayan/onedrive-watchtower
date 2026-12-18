@@ -6,16 +6,17 @@ import {
   TriangleAlert,
   Users,
   Tags as TagIcon,
+  Tag,
   Activity,
   CalendarDays,
   FolderPlus,
-  Hash,
   Folder,
 } from 'lucide-react';
 import type { TagPulseCard as Pulse } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchTagPulse, setHotspotScope, setWindowDays } from '@/store/pulseSlice';
 import { defaultFilters, setFilters } from '@/store/updatesSlice';
+import { setTagFilter } from '@/store/watchlistSlice';
 import { setActiveView, openDiff, openWatch } from '@/store/appSlice';
 import { Action, Diff, Empty, Jump, Preview, Segments, Tags } from '@/components/Common';
 import { Button } from '@/components/ui/button';
@@ -23,25 +24,58 @@ import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { cn, formatCount, formatTimeShort } from '@/lib/utils';
 
+const MAX_PULSE_TAG_CARDS = 6;
+const MAX_WATCHED_CHIPS = 2;
+
 function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
   const d = useAppDispatch();
   const total = Math.max(1, t.window_changes);
+  const shownFolders = t.watched_names.slice(0, MAX_WATCHED_CHIPS);
+  const extraFolders = Math.max(0, t.watched_names.length - MAX_WATCHED_CHIPS);
+
+  function openWatchlistForTag() {
+    d(setTagFilter(t.tag));
+    d(setActiveView('watchlist'));
+  }
+
   return (
     <Card className="flex min-w-0 flex-col">
       <div className="space-y-3 p-4">
-        <div className="flex items-center gap-2">
-          <Hash className="size-4 text-blue-500" />
-          <h3 className="flex-1 truncate" title={t.tag}>
-            {t.tag}
-          </h3>
-          {t.is_silent && <Badge variant="warning">静默 {t.days_since_last_change} 天</Badge>}
-          <Badge variant="outline">今日 {formatCount(t.today_changes)}</Badge>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={openWatchlistForTag}
+            title={`在已关注列表中查看「${t.tag}」的全部目录`}
+            className="inline-flex max-w-[65%] items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/18"
+          >
+            <Tag className="size-3 shrink-0" />
+            <span className="truncate">{t.tag}</span>
+          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {t.is_silent && <Badge variant="warning">静默 {t.days_since_last_change} 天</Badge>}
+            <Badge variant="outline">今日 {formatCount(t.today_changes)}</Badge>
+          </div>
         </div>
-        <div className="sub flex items-center gap-1.5">
-          <Folder size={13} />
-          <span className="truncate" title={t.watched_names.join('、')}>
-            {t.watched_names.join('、')}
-          </span>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {shownFolders.map((name) => (
+            <span
+              key={name}
+              title={name}
+              className="inline-flex max-w-[180px] items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
+            >
+              <Folder className="size-3 shrink-0 text-sky-500" />
+              <span className="truncate">{name}</span>
+            </span>
+          ))}
+          {extraFolders > 0 && (
+            <button
+              type="button"
+              onClick={openWatchlistForTag}
+              className="inline-flex items-center gap-0.5 rounded-md border border-dashed px-2 py-0.5 text-[11px] text-primary hover:bg-primary/5"
+            >
+              +{extraFolders} 个 · 去关注列表查看
+            </button>
+          )}
         </div>
         <div className="heading">
           <span className="sub">
@@ -78,7 +112,8 @@ function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
       <div className="mx-4 flex-1 border-t py-2">
         {t.recent_files.slice(0, 4).map((f, i) => (
           <button
-            onClick={() => d(openDiff(f.item_id))}
+            type="button"
+            onClick={() => d(openDiff({ id: f.item_id, path: f.path }))}
             key={i}
             title={f.path + ' · ' + formatTimeShort(f.synced_at)}
             className="flex w-full items-center gap-2 rounded-md py-1.5 text-left hover:bg-muted"
@@ -88,7 +123,7 @@ function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
             <span className="sub max-w-24 truncate">{f.modified_by}</span>
           </button>
         ))}
-        {!t.recent_files.length && <p className="sub py-2">此时间段内没有文件变动</p>}
+        {!t.recent_files.length && <p className="sub py-2">近 {days} 天暂无新动态</p>}
       </div>
       <Button
         className="justify-between rounded-t-none border-t px-4 text-muted-foreground"
@@ -99,7 +134,7 @@ function TagPulseCard({ item: t, days }: { item: Pulse; days: number }) {
           d(setActiveView('updates'));
         }}
       >
-        查看该 Tag 全部更新
+        查看该 Tag 全部动态
         <ArrowRight />
       </Button>
     </Card>
@@ -181,10 +216,10 @@ export function TagPulseView() {
               <FolderPlus className="size-10 text-blue-500" />
               <h2>关注第一个项目文件夹</h2>
               <p className="text-muted-foreground">
-                在云盘目录树中选中核心目录，点击星标添加业务 Tag，即可跟踪变动和静默风险。
+                在 OneDrive 云盘中选中核心项目目录，点击星标打上业务 Tag，即可自动追踪动态与静默风险。
               </p>
               <Button onClick={() => d(setActiveView('finder'))}>
-                前往云盘目录树
+                前往 OneDrive 云盘
                 <ArrowRight />
               </Button>
             </Card>
@@ -232,7 +267,7 @@ export function TagPulseView() {
                             )
                           }
                         >
-                          编辑阈值
+                          编辑提醒
                         </Button>
                       </div>
                     </div>
@@ -240,14 +275,48 @@ export function TagPulseView() {
                 </section>
               )}
               <section>
-                <h3 className="mb-3">
-                  按 Tag 查看 <span className="sub">{data.tags.length}</span>
-                </h3>
+                <div className="heading mb-3">
+                  <h3 className="line">
+                    按 Tag 查看
+                    <Badge variant="secondary">{data.tags.length}</Badge>
+                  </h3>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    onClick={() => {
+                      d(setTagFilter(''));
+                      d(setActiveView('watchlist'));
+                    }}
+                  >
+                    前往已关注列表管理
+                    <ArrowRight />
+                  </Button>
+                </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {data.tags.map((t) => (
+                  {data.tags.slice(0, MAX_PULSE_TAG_CARDS).map((t) => (
                     <TagPulseCard item={t} days={days} key={t.tag} />
                   ))}
                 </div>
+                {data.tags.length > MAX_PULSE_TAG_CARDS && (
+                  <Card className="mt-3 flex flex-wrap items-center justify-between gap-3 border-dashed bg-muted/20 px-4 py-3 text-xs">
+                    <span className="text-muted-foreground">
+                      业务脉搏默认展示最活跃的前 {MAX_PULSE_TAG_CARDS} 个业务 Tag，其余{' '}
+                      {data.tags.length - MAX_PULSE_TAG_CARDS} 个请前往关注列表集中查看与筛选。
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        d(setTagFilter(''));
+                        d(setActiveView('watchlist'));
+                      }}
+                    >
+                      查看全部 {data.tags.length} 个 Tag
+                      <ArrowRight />
+                    </Button>
+                  </Card>
+                )}
                 {!data.tags.length && (
                   <Button variant="outline" onClick={() => d(setActiveView('watchlist'))}>
                     为关注项目添加 Tag
@@ -284,8 +353,8 @@ export function TagPulseView() {
                       </span>
                       <Tags tags={f.tags} />
                       <div className="flex items-center gap-1 whitespace-nowrap">
-                        <Preview id={f.item_id} label="预览" />
-                        <Diff id={f.item_id} label="左右对比" />
+                        <Preview id={f.item_id} path={f.path} label="预览" />
+                        <Diff id={f.item_id} path={f.path} label="左右对比" />
                       </div>
                     </div>
                   ))}

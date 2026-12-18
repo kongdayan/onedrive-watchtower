@@ -59,7 +59,7 @@ export function TeamMatrixView() {
         />
       </div>
       <div className="heading sub">
-        <span>点击有变动的单元格，查看成员在该 Tag 下变更的文件。</span>
+        <span>点击任意高亮格子，查看该成员在该业务方向下的详细变动文件。</span>
         <span className="line">
           0 <span className="h-2 w-24 rounded bg-gradient-to-r from-blue-100 to-blue-700" />
           {max} 次
@@ -165,7 +165,7 @@ export function TeamMatrixView() {
                   d(setActiveView('updates'));
                 }}
               >
-                查看该成员与 Tag 的更新流（不限时间）
+                前往实时更新流查看全部记录
               </Button>
             )}
             {!cell.file_count && <p className="sub">此时间段仅有文件夹变动。</p>}
@@ -179,8 +179,8 @@ export function TeamMatrixView() {
                 </div>
                 <div className="line">
                   <Jump id={f.item_id} />
-                  <Preview id={f.item_id} />
-                  <Diff id={f.item_id} />
+                  <Preview id={f.item_id} path={f.path} />
+                  <Diff id={f.item_id} path={f.path} />
                 </div>
               </div>
             ))}

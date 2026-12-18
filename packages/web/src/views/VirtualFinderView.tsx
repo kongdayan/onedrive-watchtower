@@ -98,7 +98,7 @@ function Inspector({ item }: { item: TreeItem }) {
         }
       >
         <Star className={watch ? 'fill-amber-400 text-amber-400' : ''} />
-        {watch ? '编辑关注' : item.is_folder ? '关注此文件夹' : '关注此文件'}并设置 Tag / 备注
+        {watch ? '编辑关注与 Tag' : item.is_folder ? '关注文件夹并打 Tag' : '关注文件并打 Tag'}
       </Button>
       {watch && (
         <div className="space-y-2">
@@ -362,7 +362,7 @@ export function VirtualFinderView() {
               onClick={() => d(setSearchQuery(''))}
             >
               <X className="size-3.5" />
-              返回目录分栏
+              返回云盘目录
             </Button>
           )}
         </div>
@@ -497,7 +497,7 @@ export function VirtualFinderView() {
                     onClick={() => d(jumpToItem(scope.root_id))}
                   >
                     <FileIcon folder />
-                    查看根目录与关注设置
+                    管理当前云盘根目录关注
                   </Button>
                 )}
                 <Empty>选择文件或文件夹查看详情</Empty>
@@ -509,11 +509,11 @@ export function VirtualFinderView() {
       <footer className="flex h-9 shrink-0 items-center gap-3 border-t px-4 text-xs">
         <p className="flex-1 truncate" title={path.join('/')}>
           {smartMode
-            ? '全局结果 · ' + searchResults.length + ' 项'
+            ? '筛选结果 · ' + searchResults.length + ' 项'
             : [scope?.display_name, ...path].join(' / ')}
         </p>
         <span className="sub">
-          目录分栏 · {formatCount(scope?.total_files)} 文件 · {formatBytes(scope?.total_size ?? 0)}
+          OneDrive 云盘 · {formatCount(scope?.total_files)} 个文件 · {formatBytes(scope?.total_size ?? 0)}
         </span>
       </footer>
     </div>

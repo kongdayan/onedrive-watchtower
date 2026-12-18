@@ -260,10 +260,14 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
       unobserve() {}
     },
   );
+  let openStream: (() => void) | undefined;
   vi.stubGlobal(
     'EventSource',
     class {
       addEventListener = stream.addEventListener.bind(stream);
+      set onopen(fn: () => void) {
+        openStream = fn;
+      }
       close() {}
     },
   );
@@ -294,10 +298,58 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
       ),
     );
     expect(el.textContent).toContain('Tag 业务脉搏');
+    await act(async () => openStream?.());
+    expect(el.textContent).toContain('实时同步中');
+    expect(el.textContent).not.toContain('监听在线');
     await click('main button', 'report.md');
     expect(requests).toContain('GET /api/diff/5');
     expect(requests).not.toContain('POST /api/diff/5/analyze');
     expect(window.location.search).toContain('diff=/report.md');
+    // Pressing Cmd+K while a file diff is open and picking a Teams meeting must close the old diff
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    });
+    const stackedInput = document.querySelector<HTMLInputElement>('#command-search-input');
+    expect(stackedInput).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(stackedInput, 'sj');
+      stackedInput?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    const meetingOpt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((n) =>
+      n.textContent?.includes('sj cv and sj projects'),
+    );
+    expect(meetingOpt).toBeTruthy();
+    await act(async () => meetingOpt?.click());
+    expect(store.getState().app.activeDiffItemId).toBeNull();
+    expect(store.getState().teams.activeMeetingId).toBe('m1');
+    // Press Cmd+K again while Teams dialog is open and jump to file -> closes Teams dialog cleanly
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    const fileOpt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((n) =>
+      n.textContent?.includes('report.md'),
+    );
+    expect(fileOpt).toBeTruthy();
+    await act(async () => fileOpt?.click());
+    expect(store.getState().teams.activeMeetingId).toBeNull();
+    expect(store.getState().app.activeView).toBe('finder');
+
+    // Return to pulse via keyboard chord G + P and verify analyze flow
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    });
+    expect(store.getState().app.activeView).toBe('pulse');
+    await click('main button', 'report.md');
     await click('[role=dialog] button', '按需读取');
     expect(document.body.textContent).toContain('补充范围');
     await click('[role=dialog] button', '关闭');
@@ -357,6 +409,18 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     await click('[role=dialog] button', '关闭');
     await click('nav button', '已关注列表');
     expect(el.textContent).toContain('7 天无更新告警');
+    // Single-key `U` inside Watchlist jumps straight to Live Updates (watchedOnly)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true }));
+    });
+    expect(store.getState().app.activeView).toBe('updates');
+    expect(store.getState().updates.watchedOnly).toBe(true);
+    // `?` opens keyboard shortcuts guide
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+    });
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain('键盘快捷键指南');
+    await click('[role=dialog] button', '关闭');
     await click('nav button', '数据源与配置');
     await click('main button', '测试通知');
     expect(bodies.get('/api/updates/push')).toMatchObject({

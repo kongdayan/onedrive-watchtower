@@ -5,6 +5,7 @@ import {
   Zap,
   NotebookText,
   FolderTree,
+  Keyboard,
   Star,
   Settings2,
   PanelLeft,
@@ -18,6 +19,7 @@ import { useAppDispatch, useAppSelector } from './store/hooks';
 import { connect } from './store/live';
 import {
   openDiff,
+  openWatch,
   setActiveView,
   setSearchOpen,
   toast,
@@ -35,6 +37,7 @@ import { Separator } from './components/ui/separator';
 import { Notifications, NotificationOverlay } from './components/NotificationOverlay';
 import { DocDiffSheet } from './components/DocDiffSheet';
 import { GlobalSearchDialog } from './components/GlobalSearchDialog';
+import { KeyboardShortcutsDialog } from './components/KeyboardShortcutsDialog';
 import { TeamsTranscriptDialog } from './components/TeamsTranscriptDialog';
 import { WatchDialog } from './components/WatchDialog';
 import { TagPulseView } from './views/TagPulseView';
@@ -55,6 +58,24 @@ const pages = {
   watchlist: ['已关注列表', Star, WatchlistView],
   settings: ['数据源与配置', Settings2, SettingsView],
 } as const;
+
+const GO_CHORDS: Record<string, View> = {
+  p: 'pulse',
+  m: 'matrix',
+  u: 'updates',
+  d: 'digest',
+  f: 'finder',
+  t: 'teams',
+  w: 'watchlist',
+  s: 'settings',
+};
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
 export function App() {
   const d = useAppDispatch();
   const [collapsed, set] = useState(
@@ -99,7 +120,21 @@ export function App() {
   const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
   const online = sseConnected && watcher?.online;
   const [urlHydrated, setUrlHydrated] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [goPending, setGoPending] = useState(false);
+  const goTimerRef = useRef<number | undefined>(undefined);
   const hydrateSeq = useRef(0);
+
+  const navigateView = useCallback(
+    (next: View) => {
+      d(openDiff(null));
+      d(openTeamsMeeting(null));
+      d(openWatch(null));
+      d(setSearchOpen(false));
+      d(setActiveView(next));
+    },
+    [d],
+  );
 
   const hydrateFromLocation = useCallback(async () => {
     if (typeof window === 'undefined') {
@@ -224,29 +259,71 @@ export function App() {
     d(setSearchOpen(true));
   }
   useEffect(() => {
+    function clearGoChord() {
+      setGoPending(false);
+      if (goTimerRef.current !== undefined) {
+        window.clearTimeout(goTimerRef.current);
+        goTimerRef.current = undefined;
+      }
+    }
     function key(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        clearGoChord();
+        setShortcutsOpen(false);
         d(setSearchOpen(!searchOpen));
         return;
       }
-      if (
-        document.querySelector('[role="dialog"]') ||
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+
+      const lower = e.key.toLowerCase();
+      if (goPending) {
+        clearGoChord();
+        const target = GO_CHORDS[lower];
+        if (target) {
+          e.preventDefault();
+          navigateView(target);
+        }
         return;
+      }
+
+      if (document.querySelector('[role="dialog"]')) return;
+
       if (e.key === '/') {
         e.preventDefault();
         d(setSearchOpen(true));
+      } else if (e.key === '?' || (e.shiftKey && lower === '/')) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        set((v) => !v);
+      } else if (lower === 'g' && !e.shiftKey) {
+        e.preventDefault();
+        setGoPending(true);
+        goTimerRef.current = window.setTimeout(() => {
+          setGoPending(false);
+          goTimerRef.current = undefined;
+        }, 1200);
       }
     }
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [d, searchOpen]);
+    return () => {
+      window.removeEventListener('keydown', key);
+      if (goTimerRef.current !== undefined) window.clearTimeout(goTimerRef.current);
+    };
+  }, [d, searchOpen, goPending, navigateView]);
   return (
     <div className="fixed inset-0 flex overflow-hidden bg-background text-[13px] tabular-nums">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
+      >
+        跳至正文内容
+      </a>
       <aside
+        aria-label="主导航栏"
         className={cn(
           'flex h-full min-h-0 shrink-0 flex-col border-r bg-muted/50 px-2.5 py-3 transition-[width] duration-150',
           collapsed ? 'w-16' : 'w-56',
@@ -263,7 +340,7 @@ export function App() {
           </span>
           {!collapsed && 'Watchtower'}
         </div>
-        <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-0.5 py-0.5">
+        <nav aria-label="主功能导航" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-0.5 py-0.5">
           {(Object.keys(pages) as View[]).map((k) => {
             const [name, Icon] = pages[k];
             const isActive = activeView === k;
@@ -279,7 +356,7 @@ export function App() {
                   type="button"
                   title={collapsed ? name : undefined}
                   aria-current={isActive ? 'page' : undefined}
-                  onClick={() => d(setActiveView(k))}
+                  onClick={() => navigateView(k)}
                   className={cn(
                     'flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
                     collapsed && 'justify-center px-0',
@@ -335,12 +412,23 @@ export function App() {
         </nav>
         {!collapsed && (
           <Card className="mt-2.5 shrink-0 space-y-1.5 p-3 text-xs">
-            <div className="flex items-center gap-2 font-medium">
-              <Database size={14} />
-              索引概况
+            <div className="flex items-center justify-between gap-2 font-medium">
+              <span className="flex items-center gap-2">
+                <Database size={14} />
+                云盘概览
+              </span>
+              <button
+                type="button"
+                aria-label="查看键盘快捷键"
+                title="键盘快捷键指南 (?)"
+                onClick={() => setShortcutsOpen(true)}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <Keyboard size={13} />
+              </button>
             </div>
             {[
-              ['索引节点', formatCount(perf?.indexed_nodes)],
+              ['已收录项目', formatCount(perf?.indexed_nodes)],
               ['仅云端', files ? ((100 * cloud) / files).toFixed(1) + '%' : '—'],
               ['关注项目', formatCount(count)],
             ].map(([key, value]) => (
@@ -354,7 +442,13 @@ export function App() {
       </aside>
       <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="flex h-14 shrink-0 items-center gap-2.5 border-b bg-card px-4 xl:gap-3 xl:px-6">
-          <Button variant="ghost" size="icon" aria-label="切换导航" onClick={() => set(!collapsed)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="切换导航"
+            title="展开或收起侧边栏 ([)"
+            onClick={() => set(!collapsed)}
+          >
             <PanelLeft />
           </Button>
           <Separator orientation="vertical" className="h-4" />
@@ -370,26 +464,58 @@ export function App() {
             <kbd className="ml-auto hidden sm:inline">⌘ K</kbd>
           </Button>
           <Badge
-            title={'SSE ' + (sseConnected ? '已连接' : '断开')}
+            role="status"
+            aria-live="polite"
+            title={
+              !sseConnected
+                ? '实时同步通道已断开，正在尝试重连'
+                : online
+                  ? '云盘与 Teams 实时同步通道正常'
+                  : '同步服务连接中，等待本地同步信号'
+            }
             variant={!sseConnected ? 'destructive' : online ? 'success' : 'warning'}
           >
             <span className="size-1.5 rounded-full bg-current" />
-            {!sseConnected ? '断开' : online ? '监听在线' : '等待心跳'}
+            {!sseConnected ? '同步已断开' : online ? '实时同步中' : '同步连接中'}
           </Badge>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="快捷键指南"
+            title="键盘快捷键 (?)"
+            onClick={() => setShortcutsOpen(true)}
+          >
+            <Keyboard className="size-4" />
+          </Button>
           <Notifications />
         </header>
         <div
+          id="main-content"
+          tabIndex={-1}
           key={activeView}
-          className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
+          className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain outline-none"
         >
           <Page />
         </div>
       </main>
+      {goPending && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-5 left-1/2 z-[65] -translate-x-1/2 rounded-full border bg-popover/95 px-4 py-1.5 text-xs shadow-lg backdrop-blur"
+        >
+          <span className="font-medium text-primary">G</span> + 按键跳转：
+          <span className="ml-1.5 text-muted-foreground">
+            P 脉搏 · M 矩阵 · U 更新流 · D 周报 · F 云盘 · T 会议 · W 关注 · S 配置
+          </span>
+        </div>
+      )}
       <NotificationOverlay />
-      <GlobalSearchDialog />
       <WatchDialog />
       <DocDiffSheet />
       <TeamsTranscriptDialog />
+      <GlobalSearchDialog />
+      <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

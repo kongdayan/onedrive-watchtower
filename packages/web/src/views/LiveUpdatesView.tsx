@@ -113,7 +113,7 @@ export function LiveUpdatesView() {
             <h2>实时更新流</h2>
             <Badge variant={connected ? 'success' : 'warning'}>
               <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
-              {connected ? 'LIVE' : '重连中'}
+              {connected ? '实时同步' : '同步重连中'}
             </Badge>
             <span className="sub">
               已加载 {formatCount(items.length)} / {formatCount(total)} 条
@@ -162,7 +162,7 @@ export function LiveUpdatesView() {
             onChange={(v) => d(setFilters({ watchedOnly: v === 'yes' }))}
           />
           <Button size="sm" variant="ghost" onClick={() => d(setFilters(defaultFilters))}>
-            重置过滤
+            清空筛选
           </Button>
         </div>
       </div>
