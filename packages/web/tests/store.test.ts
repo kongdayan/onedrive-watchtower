@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { UpdateEvent, WatchItem, WatcherStatus } from '@watchtower/shared';
+import { UNTAGGED_LABEL, type UpdateEvent, type WatchItem, type WatcherStatus } from '@watchtower/shared';
 import app, {
   openDiff,
   openPreview,
@@ -7,8 +7,9 @@ import app, {
   setActiveView,
   notify,
   dismiss,
+  markRead,
 } from '@/store/appSlice';
-import pulse, { setWindowDays, setMatrixDays } from '@/store/pulseSlice';
+import pulse, { setHotspotScope, setWindowDays, setMatrixDays } from '@/store/pulseSlice';
 import updates, {
   setFilters,
   prependLiveEvents,
@@ -92,16 +93,27 @@ describe('application', () => {
     expect(state.watchDialogTarget?.item_id).toBe(4);
     expect(app(state, openDiff(null)).activeView).toBe('matrix');
   });
-  it('keeps alert history after dismissing a banner and ignores replays', () => {
-    const state = app(app(undefined, notify([event])), notify([event]));
-    expect(state.toasts).toHaveLength(1);
+  it('keeps alert history after dismissing a banner, supports per-item read state, and ignores replays', () => {
+    const second = { ...event, id: 9 };
+    const state = app(app(undefined, notify([event, second])), notify([event]));
+    expect(state.toasts).toHaveLength(2);
     const dismissed = app(state, dismiss('event3'));
-    expect(dismissed.toasts).toHaveLength(0);
-    expect(dismissed.alerts).toEqual([event]);
+    expect(dismissed.toasts).toHaveLength(1);
+    expect(dismissed.alerts).toHaveLength(2);
+    const partialRead = app(
+      dismissed,
+      markRead.fulfilled({ ok: true, unread_watched: 1 }, 'r1', [9]),
+    );
+    expect(partialRead.alerts.find((a) => a.id === 9)?.is_read).toBe(true);
+    expect(partialRead.alerts.find((a) => a.id === 3)?.is_read).toBe(false);
+    expect(partialRead.unreadWatched).toBe(1);
   });
-  it('tracks independent analytics windows', () => {
-    const state = pulse(pulse(undefined, setWindowDays(30)), setMatrixDays(90));
-    expect(state).toMatchObject({ windowDays: 30, matrixDays: 90 });
+  it('tracks independent analytics windows and hotspot scope', () => {
+    const state = pulse(
+      pulse(pulse(undefined, setWindowDays(30)), setMatrixDays(90)),
+      setHotspotScope('all'),
+    );
+    expect(state).toMatchObject({ windowDays: 30, matrixDays: 90, hotspotScope: 'all' });
   });
   it('upserts a watch by item_id then removes just that watch', () => {
     const saved = watches(undefined, saveWatch.fulfilled({ ok: true, watch }, 'a', watch));
@@ -137,6 +149,19 @@ describe('updates', () => {
     expect(state.items.map((e) => e.id)).toEqual([8, 3]);
     expect(state.total).toBe(2);
     expect(state.liveCount).toBe(2);
+
+    const untagged = updates(
+      updates(undefined, setFilters({ tag: UNTAGGED_LABEL })),
+      prependLiveEvents([
+        event,
+        {
+          ...event,
+          id: 99,
+          matched_watches: [{ ...watch, watch_id: watch.id, tags: [] }],
+        },
+      ]),
+    );
+    expect(untagged.items.map((e) => e.id)).toEqual([99]);
   });
   it('preserves incoming events while loading, then appends overlapping pages once', () => {
     let state = updates(undefined, fetchUpdatesInitial.pending('r', undefined));

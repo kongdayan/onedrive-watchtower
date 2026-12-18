@@ -96,7 +96,11 @@ const responses: Record<string, unknown> = {
   },
   '/api/children': { items: [file], total: 1, has_more: false },
   '/api/item': { item: file, ancestors: [], inherited_watches: [] },
-  '/api/digest/generate': { title: '简报', markdown: '# 团队简报', stats: { tags_covered: 1 } },
+  '/api/digest/generate': {
+    title: '简报',
+    markdown: '# 团队简报\n\n- **AI\\_at\\_SJ.xlsx** · Ada',
+    stats: { tags_covered: 1, total_changes: 1, contributors: 1, silent_alerts: 0 },
+  },
 };
 it('navigates the seven views, gates analysis, handles SSE and sends the expected requests', async () => {
   const requests: string[] = [];
@@ -153,11 +157,6 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     await click('[role=dialog] button', '关闭');
     await click('main button', '查看该 Tag');
     expect(requests.some((r) => r.includes('tag=' + encodeURIComponent('设计')))).toBe(true);
-    await click('main button', '测试通知');
-    expect(bodies.get('/api/updates/push')).toMatchObject({
-      source: 'simulate',
-      events: [{ item_id: 5 }],
-    });
     await act(async () => {
       const e = { ...event, id: 101 };
       stream.dispatchEvent(
@@ -180,9 +179,16 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     await click('nav button', '周报');
     await click('main button', '生成简报');
     expect(el.textContent).toContain('团队简报');
+    expect(el.textContent).toContain('AI_at_SJ.xlsx');
+    expect(el.textContent).not.toContain('AI\\_at\\_SJ');
     await click('nav button', '已关注列表');
     expect(el.textContent).toContain('7 天无更新告警');
     await click('nav button', '数据源与配置');
+    await click('main button', '测试通知');
+    expect(bodies.get('/api/updates/push')).toMatchObject({
+      source: 'simulate',
+      events: [{ item_id: 5 }],
+    });
     await click('main button', '自动探测');
     await click('main button', '应用此配置');
     expect(document.querySelector('input[value="/data"]')).toBeTruthy();

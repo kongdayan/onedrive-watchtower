@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import {
-  Plus,
-  Trash2,
-  LoaderCircle,
-  ScanSearch,
-  RefreshCw,
-  Save,
-  Cloud,
-  CheckCircle2,
+  Activity,
   AlertCircle,
+  CheckCircle2,
+  Cloud,
   ExternalLink,
   Eye,
   EyeOff,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Save,
+  ScanSearch,
+  Send,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -29,34 +32,65 @@ import {
 } from '@/store/settingsSlice';
 import { fetchRoots, toast } from '@/store/appSlice';
 import { resetFinder } from '@/store/finderSlice';
-import { Choice, Toggle, Empty } from '@/components/Common';
+import { Choice, Toggle, Empty, TestPush } from '@/components/Common';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Textarea } from '@/components/ui/input';
 import { formatCount, splitList } from '@/lib/utils';
+
 const adapters: [DriveSourceConfig['adapter'], string][] = [
   ['macos-onedrive-dbfs', 'macOS OneDrive DBFS'],
   ['sync-engine-only', 'SyncEngine Only（跨平台）'],
   ['generic-filesystem', '通用文件系统（Windows / Google Drive / Dropbox / 本地）'],
 ];
+
 const numbers = [
-  ['defaultSilentDays', '默认静默天数'],
+  ['defaultSilentDays', '默认静默天数（开启时）'],
   ['hotspotWindowHours', '热点时间窗（小时）'],
   ['hotspotMinEdits', '热点最少编辑次数'],
   ['maxDiffFileSizeMb', 'Diff 上限（MB）'],
 ] as const;
+
+const llmFields: Array<{
+  key: keyof Pick<AppSettings['llm'], 'baseUrl' | 'model' | 'apiKey'>;
+  label: string;
+  placeholder: string;
+  type: string;
+}> = [
+  {
+    key: 'baseUrl',
+    label: '接口地址（Base URL）',
+    placeholder: 'https://api.openai.com/v1',
+    type: 'url',
+  },
+  {
+    key: 'model',
+    label: '模型名称（Model）',
+    placeholder: 'gpt-4o-mini / deepseek-chat',
+    type: 'text',
+  },
+  {
+    key: 'apiKey',
+    label: 'API Key',
+    placeholder: 'sk-...',
+    type: 'password',
+  },
+];
+
 function Field({
   label,
   value,
   onChange,
   type = 'text',
+  placeholder,
   required = false,
 }: {
   label: string;
   value: string;
   onChange: (s: string) => void;
   type?: string;
+  placeholder?: string;
   required?: boolean;
 }) {
   return (
@@ -65,6 +99,7 @@ function Field({
       <Input
         className="mt-1.5"
         type={type}
+        placeholder={placeholder}
         autoComplete={type === 'password' ? 'new-password' : 'off'}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -73,6 +108,27 @@ function Field({
     </label>
   );
 }
+
+function TestResultBanner({ result }: { result: { ok: boolean; message: string } | null }) {
+  if (!result) return null;
+  return (
+    <div
+      className={
+        result.ok
+          ? 'flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300'
+          : 'flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300'
+      }
+    >
+      {result.ok ? (
+        <CheckCircle2 className="size-4 shrink-0" />
+      ) : (
+        <AlertCircle className="size-4 shrink-0" />
+      )}
+      <span>{result.message}</span>
+    </div>
+  );
+}
+
 function Source({
   source,
   patch,
@@ -83,6 +139,9 @@ function Source({
   remove: () => void;
 }) {
   const [roots, set] = useState(source.includeRootFolders?.join(', ') ?? '');
+  const showDbfs = source.adapter === 'macos-onedrive-dbfs';
+  const showSyncDb = source.adapter === 'macos-onedrive-dbfs' || source.adapter === 'sync-engine-only';
+
   return (
     <Card className="space-y-4 p-5">
       <div className="heading">
@@ -118,26 +177,38 @@ function Source({
           onChange={(label) => patch({ label })}
         />
         <Field
-          label="挂载目录 · mountRootPath"
+          label={
+            source.adapter === 'generic-filesystem'
+              ? '本地根目录（mountRootPath）'
+              : '挂载目录（mountRootPath，本地回退可选）'
+          }
           value={source.mountRootPath ?? ''}
           required={source.enabled && source.adapter === 'generic-filesystem'}
           onChange={(mountRootPath) => patch({ mountRootPath })}
         />
-        <Field
-          label="OneDrive DBFS · dbfsPath"
-          value={source.dbfsPath ?? ''}
-          required={source.enabled && source.adapter === 'macos-onedrive-dbfs'}
-          onChange={(dbfsPath) => patch({ dbfsPath })}
-        />
-        <Field
-          label="同步数据库 · syncDbPath"
-          value={source.syncDbPath ?? ''}
-          required={source.enabled && source.adapter === 'sync-engine-only'}
-          onChange={(syncDbPath) => patch({ syncDbPath })}
-        />
+        {showDbfs && (
+          <Field
+            label="OneDrive DBFS 数据库（dbfsPath）"
+            value={source.dbfsPath ?? ''}
+            required={source.enabled}
+            onChange={(dbfsPath) => patch({ dbfsPath })}
+          />
+        )}
+        {showSyncDb && (
+          <Field
+            label={
+              source.adapter === 'sync-engine-only'
+                ? 'SyncEngine 数据库（syncDbPath）'
+                : 'SyncEngine 数据库（syncDbPath，补充修改人与站点链接）'
+            }
+            value={source.syncDbPath ?? ''}
+            required={source.enabled && source.adapter === 'sync-engine-only'}
+            onChange={(syncDbPath) => patch({ syncDbPath })}
+          />
+        )}
       </div>
       <Field
-        label="索引顶层文件夹 · 逗号分隔，留空表示全部"
+        label="索引顶层文件夹（逗号分隔，留空表示全部）"
         value={roots}
         onChange={(v) => {
           set(v);
@@ -147,16 +218,22 @@ function Source({
     </Card>
   );
 }
+
 export function SettingsView() {
   const d = useAppDispatch();
   const { settings, discovered, discovering, rebuilding, saving, result } = useAppSelector(
     (s) => s.settings,
   );
-  const scopes = useAppSelector((s) => s.app.scopes);
+  const { scopes, perf, watcher, sseConnected } = useAppSelector((s) => s.app);
   const [draft, set] = useState<AppSettings>();
   const [spTesting, setSpTesting] = useState(false);
   const [spTestResult, setSpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [showSpCred, setShowSpCred] = useState(false);
+  const [llmTesting, setLlmTesting] = useState(false);
+  const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [whTesting, setWhTesting] = useState(false);
+  const [whTestResult, setWhTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
   const config = draft ?? settings;
   if (!config)
     return (
@@ -164,6 +241,7 @@ export function SettingsView() {
         <Button onClick={() => d(fetchSettings())}>重新加载设置</Button>
       </Empty>
     );
+
   const { driveSources, llm, webhook } = config;
   const sharepoint: SharePointAuthConfig = config.sharepoint ?? {
     enabled: false,
@@ -172,6 +250,7 @@ export function SettingsView() {
   };
   const spSites = scopes.filter((s) => s.web_url && s.web_url.startsWith('https://'));
   const patch = (v: Partial<AppSettings>) => set({ ...config, ...v });
+
   async function testSharePoint() {
     setSpTesting(true);
     setSpTestResult(null);
@@ -187,6 +266,33 @@ export function SettingsView() {
       setSpTesting(false);
     }
   }
+
+  async function testLlm() {
+    setLlmTesting(true);
+    setLlmTestResult(null);
+    try {
+      const res = await api.testLlm({ llm });
+      setLlmTestResult({ ok: res.ok, message: res.message });
+    } catch (e) {
+      setLlmTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setLlmTesting(false);
+    }
+  }
+
+  async function testWebhook() {
+    setWhTesting(true);
+    setWhTestResult(null);
+    try {
+      const res = await api.testWebhook({ webhook });
+      setWhTestResult({ ok: res.ok, message: res.message });
+    } catch (e) {
+      setWhTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setWhTesting(false);
+    }
+  }
+
   function apply({
     id,
     label,
@@ -203,11 +309,13 @@ export function SettingsView() {
     });
     d(toast('已应用至表单，保存后生效'));
   }
+
   async function discover() {
     const r = await d(discoverSources());
     if (discoverSources.fulfilled.match(r) && !r.payload.sources.length)
       d(toast('未探测到云盘，可手动添加数据源'));
   }
+
   async function rebuild() {
     const r = await d(rebuildSnapshot());
     if (rebuildSnapshot.fulfilled.match(r)) {
@@ -215,6 +323,7 @@ export function SettingsView() {
       d(resetFinder());
     }
   }
+
   return (
     <form
       className="page max-w-6xl pt-0 xl:pt-0"
@@ -330,6 +439,7 @@ export function SettingsView() {
                 : '使用已保存的数据源配置'}
           </span>
         </div>
+
         <Card className="space-y-4 p-5">
           <h3>分析与内容 Diff</h3>
           <div className="grid grid-cols-4 gap-4">
@@ -348,11 +458,12 @@ export function SettingsView() {
             ))}
           </div>
           <Toggle
-            label="阅后自动释放回仅云端"
+            label="本地回退读取云端文件后，自动释放回仅云端"
             checked={config.autoEvictAfterDiff}
             onChange={(autoEvictAfterDiff) => patch({ autoEvictAfterDiff })}
           />
         </Card>
+
         <Card className="space-y-4 p-5">
           <div className="heading">
             <h3 className="line">
@@ -477,68 +588,155 @@ export function SettingsView() {
               />
             )}
           </label>
-          {spTestResult && (
-            <div
-              className={
-                spTestResult.ok
-                  ? 'flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300'
-                  : 'flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300'
-              }
-            >
-              {spTestResult.ok ? (
-                <CheckCircle2 className="size-4 shrink-0" />
-              ) : (
-                <AlertCircle className="size-4 shrink-0" />
-              )}
-              <span>{spTestResult.message}</span>
-            </div>
-          )}
+          <TestResultBanner result={spTestResult} />
         </Card>
+
         <Card className="space-y-4 p-5">
+          <div className="heading">
+            <h3 className="line">
+              <Sparkles className="size-4 text-violet-500" />
+              AI 智能摘要（OpenAI 兼容模型）
+            </h3>
+            <Badge variant={llm.enabled && llm.baseUrl && llm.model ? 'success' : 'secondary'}>
+              {llm.enabled && llm.baseUrl && llm.model ? '已启用' : '规则引擎'}
+            </Badge>
+          </div>
           <Toggle
-            label="启用 OpenAI 兼容模型生成三点摘要"
+            label="启用 OpenAI 兼容模型生成三点变更结论"
             checked={llm.enabled}
             onChange={(enabled) => patch({ llm: { ...llm, enabled } })}
           />
-          <p className="sub">启用后，按需分析会将文档内容发送到指定的模型服务。</p>
+          <p className="sub">未启用时自动使用本地规则引擎；启用后会将差异片段发送到下方模型服务。</p>
           <div className="grid grid-cols-3 gap-4">
-            {(['baseUrl', 'model', 'apiKey'] as const).map((k) => (
+            {llmFields.map((f) => (
               <Field
-                key={k}
-                label={k}
-                value={llm[k]}
-                required={llm.enabled && k !== 'apiKey'}
-                type={k === 'apiKey' ? 'password' : k === 'baseUrl' ? 'url' : 'text'}
-                onChange={(v) => patch({ llm: { ...llm, [k]: v } })}
+                key={f.key}
+                label={f.label}
+                placeholder={f.placeholder}
+                value={llm[f.key]}
+                required={llm.enabled && f.key !== 'apiKey'}
+                type={f.type}
+                onChange={(v) => patch({ llm: { ...llm, [f.key]: v } })}
               />
             ))}
           </div>
+          <div className="line">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={llmTesting || !llm.baseUrl.trim() || !llm.model.trim()}
+              onClick={() => void testLlm()}
+            >
+              {llmTesting ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="size-3.5" />
+              )}
+              测试模型连接
+            </Button>
+          </div>
+          <TestResultBanner result={llmTestResult} />
         </Card>
+
         <Card className="space-y-4 p-5">
+          <div className="heading">
+            <h3 className="line">
+              <Send className="size-4 text-blue-500" />
+              简报推送 Webhook
+            </h3>
+            <Badge variant={webhook.enabled && webhook.url ? 'success' : 'secondary'}>
+              {webhook.enabled && webhook.url ? '已启用' : '未配置'}
+            </Badge>
+          </div>
           <Toggle
-            label="启用简报 Webhook"
+            label="启用简报 Webhook 推送"
             checked={webhook.enabled}
             onChange={(enabled) => patch({ webhook: { ...webhook, enabled } })}
           />
-          <Choice
-            label="Webhook 服务"
-            value={webhook.provider}
-            options={[
-              ['feishu', '飞书'],
-              ['teams', 'Teams'],
-              ['generic', '通用 Webhook'],
-            ]}
-            onChange={(v) =>
-              patch({ webhook: { ...webhook, provider: v as typeof webhook.provider } })
-            }
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            <Choice
+              label="Webhook 服务"
+              value={webhook.provider}
+              options={[
+                ['feishu', '飞书'],
+                ['teams', 'Teams'],
+                ['generic', '通用 Webhook'],
+              ]}
+              onChange={(v) =>
+                patch({ webhook: { ...webhook, provider: v as typeof webhook.provider } })
+              }
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={whTesting || !webhook.url.trim()}
+              onClick={() => void testWebhook()}
+            >
+              {whTesting ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <Send className="size-3.5" />
+              )}
+              发送测试消息
+            </Button>
+          </div>
           <Field
             label="Webhook URL"
             type="password"
+            placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
             value={webhook.url}
             required={webhook.enabled}
             onChange={(url) => patch({ webhook: { ...webhook, url } })}
           />
+          <TestResultBanner result={whTestResult} />
+        </Card>
+
+        <Card className="space-y-4 p-5">
+          <div className="heading">
+            <h3 className="line">
+              <Activity className="size-4 text-emerald-500" />
+              系统运行状态与诊断
+            </h3>
+            <Badge variant={sseConnected && watcher?.online ? 'success' : 'warning'}>
+              {sseConnected && watcher?.online ? '监听在线' : '等待连接'}
+            </Badge>
+          </div>
+          {perf && (
+            <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3.5 text-xs sm:grid-cols-5">
+              <div>
+                <p className="sub">查询 P50 / P95</p>
+                <b className="mt-1 block">
+                  {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
+                </b>
+              </div>
+              <div>
+                <p className="sub">索引节点</p>
+                <b className="mt-1 block">{formatCount(perf.indexed_nodes)}</b>
+              </div>
+              <div>
+                <p className="sub">内存占用 (RSS)</p>
+                <b className="mt-1 block">{perf.rss_mb.toFixed(1)} MB</b>
+              </div>
+              <div>
+                <p className="sub">运行时长</p>
+                <b className="mt-1 block">
+                  {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
+                </b>
+              </div>
+              <div>
+                <p className="sub">SSE 客户端</p>
+                <b className="mt-1 block">{perf.sse_clients}</b>
+              </div>
+            </div>
+          )}
+          <div className="heading">
+            <p className="sub">
+              向本地通知通道发送一条模拟关注事件，用于验证右上角弹窗与铃铛未读联动。
+            </p>
+            <TestPush label="测试通知" />
+          </div>
         </Card>
       </fieldset>
     </form>
