@@ -83,59 +83,84 @@ export function App() {
     <div className="flex h-dvh overflow-hidden text-[13px] tabular-nums">
       <aside
         className={cn(
-          'flex shrink-0 flex-col border-r bg-muted/50 p-3',
-          collapsed ? 'w-16' : 'w-52 xl:w-56',
+          'flex shrink-0 flex-col border-r bg-muted/50 px-2.5 py-3',
+          collapsed ? 'w-16' : 'w-56',
         )}
       >
-        <div className="mb-5 flex h-9 items-center gap-2 px-1 font-semibold tracking-tight text-base">
-          <span className="grid size-8 place-content-center rounded-lg bg-primary text-primary-foreground">
-            <RadioTower size={19} />
+        <div
+          className={cn(
+            'mb-3 flex h-9 shrink-0 items-center gap-2 px-1.5 text-base font-semibold tracking-tight',
+            collapsed && 'justify-center px-0',
+          )}
+        >
+          <span className="grid size-8 shrink-0 place-content-center rounded-lg bg-primary text-primary-foreground">
+            <RadioTower size={18} />
           </span>
           {!collapsed && 'Watchtower'}
         </div>
-        <nav className="min-h-0 flex-1 overflow-auto">
+        <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-0.5 py-0.5">
           {(Object.keys(pages) as View[]).map((k) => {
             const [name, Icon] = pages[k];
+            const isActive = activeView === k;
             return (
               <div key={k}>
-                {k === 'finder' && <Separator className="my-5" />}
+                {(k === 'finder' || k === 'settings') && <Separator className="my-2.5" />}
                 {!collapsed && (k === 'pulse' || k === 'finder') && (
-                  <p className="mx-3 mb-2 text-[11px] font-medium text-muted-foreground">
-                    {k === 'pulse' ? '业务洞察' : '云盘与关注'}
+                  <p className="mx-2 mb-1.5 mt-0.5 text-[11px] font-medium text-muted-foreground">
+                    {k === 'pulse' ? '业务洞察' : '云盘与会议'}
                   </p>
                 )}
                 <button
-                  title={name}
-                  aria-current={k === activeView ? 'page' : undefined}
+                  type="button"
+                  title={collapsed ? name : undefined}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => d(setActiveView(k))}
                   className={cn(
-                    'mb-1 flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2.5 text-left font-medium text-muted-foreground hover:bg-accent',
-                    activeView === k && 'border-border bg-card text-foreground shadow-xs',
+                    'flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
+                    collapsed && 'justify-center px-0',
+                    isActive && 'border-border bg-card text-foreground shadow-xs',
                   )}
                 >
-                  <Icon className={cn('size-4 shrink-0', activeView === k && 'text-blue-500')} />
+                  <Icon className={cn('size-4 shrink-0', isActive && 'text-blue-500')} />
                   {!collapsed && (
                     <>
-                      <div className="min-w-0 flex-1">
-                        {name}
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <span className="block truncate">{name}</span>
                         {k === 'finder' && (
-                          <p className="mt-1 truncate text-[10px] text-muted-foreground">
+                          <p className="mt-0.5 truncate text-[10px] font-normal text-muted-foreground">
                             {formatCount(files)} 文件 · {formatBytes(bytes)}
                           </p>
                         )}
                       </div>
                       {k === 'updates' &&
                         (unreadWatched ? (
-                          <Badge className="bg-red-500 text-white">
+                          <Badge className="h-5 rounded-full bg-red-500 px-1.5 text-[11px] text-white">
                             {unreadWatched > 999 ? '999+' : unreadWatched}
                           </Badge>
                         ) : (
-                          <Badge variant={online ? 'success' : 'secondary'}>LIVE</Badge>
+                          <Badge
+                            variant={online ? 'success' : 'secondary'}
+                            className="h-5 rounded-full px-1.5 text-[10px]"
+                          >
+                            LIVE
+                          </Badge>
                         ))}
                       {k === 'teams' && teamsCount > 0 && (
-                        <Badge variant="outline">{teamsCount}</Badge>
+                        <Badge
+                          variant="secondary"
+                          className="h-5 min-w-6 justify-center rounded-full px-1.5 text-[11px]"
+                        >
+                          {teamsCount}
+                        </Badge>
                       )}
-                      {k === 'watchlist' && <Badge variant="outline">{count}</Badge>}
+                      {k === 'watchlist' && (
+                        <Badge
+                          variant="secondary"
+                          className="h-5 min-w-6 justify-center rounded-full px-1.5 text-[11px]"
+                        >
+                          {count}
+                        </Badge>
+                      )}
                     </>
                   )}
                 </button>
@@ -144,7 +169,7 @@ export function App() {
           })}
         </nav>
         {!collapsed && (
-          <Card className="space-y-2 p-3 text-xs">
+          <Card className="mt-2.5 shrink-0 space-y-1.5 p-3 text-xs">
             <div className="flex items-center gap-2 font-medium">
               <Database size={14} />
               索引概况
