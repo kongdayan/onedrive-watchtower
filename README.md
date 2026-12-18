@@ -2,70 +2,131 @@
 
 # Watchtower
 
-**零下载、内容感知的企业云盘与 Teams 会议情报雷达**  
-*Zero-Download, Content-Aware OneDrive / SharePoint & Microsoft Teams Intelligence Radar*
+**Zero-Download, Content-Aware Enterprise Cloud Drive & Teams Meeting Intelligence Radar**
+
+English | [简体中文](./README.zh-CN.md)
 
 [![CI](https://github.com/kongdayan/onedrive-watchtower/actions/workflows/ci.yml/badge.svg)](https://github.com/kongdayan/onedrive-watchtower/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5%20%7C%2024-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=111)](https://react.dev/)
 [![Fastify](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)](https://fastify.dev/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20Ready%20%7C%20Multi--Cloud%20Roadmap-0ea5e9)](#-platform--cloud-drive-roadmap)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![No Azure AD App](https://img.shields.io/badge/Enterprise%20App%20Approval-Not%20Required-10b981)](#核心设计理念)
+
+<br />
+
+<img src="./docs/assets/hero.png" alt="Watchtower Tag Pulse Dashboard and Deep PPTX Diff Showcase (Mock Data)" width="100%" />
+
+<sub>*All screenshots use 100% synthetic mock data. UI is currently localized in Simplified Chinese with English i18n on the roadmap.*</sub>
 
 </div>
 
 ---
 
-## 核心设计理念
+## Why Watchtower?
 
-面对企业共享云盘里成千上万份文档与高频 Teams 会议，团队管理者与核心成员真正的痛点从来不是“查看一份文件流水”，而是：
+When your team shares **100,000+ documents** across OneDrive/SharePoint and runs recurring **Microsoft Teams** meetings every week, the real bottleneck for engineering managers and tech leads is never *"how do I list file events?"* — it is:
 
-> **“我关注的几个核心项目目录和周会系列里，这周到底改了哪些关键结论、计划和风险？我不想注册企业 Graph 应用走审批，也不想把几百 GB 的共享盘全量下载到本地。”**
+> **"Across the 5 key project folders and weekly meetings I care about, what decisions, budgets, timelines, or risks actually changed this week — without registering an Azure AD enterprise app and without downloading hundreds of gigabytes to my laptop?"**
 
-**Watchtower** 通过纯本地读取 OneDrive 元数据数据库与新版 Microsoft Teams 本地 IndexedDB 缓存，**零企业应用注册、零全量文件下载**，即可在本地跑起一整套企业级云盘情报工作台：
+**Watchtower** reads local OneDrive metadata databases and the local Microsoft Teams IndexedDB cache directly on your machine (**zero Azure AD app registration, zero bulk file hydration**) and turns raw metadata into a local-first intelligence workspace:
 
-- **100% 本地运行**：所有索引、Diff 快照、配置与凭证仅保存在本机 SQLite（`data/`），不经过任何第三方服务器。
-- **零自动下载防护**：浏览 20 万+ 云端文件树与实时监听文件变更**不触发** macOS File Provider 自动下载；按需阅读本地文件后可自动 `evict` 释放回云端。
-- **直接输出业务结论**：将“文件改动”与“Teams 会议记录”按业务 **Tag** 聚合，自动生成红绿版本 Diff、PPTX 非文本结构变更、Excel 单元格级变化与每日/每周简报。
-
----
-
-## 核心能力一览
-
-| 模块 | 核心特性 |
-| --- | --- |
-| **业务脉搏看板（Tag Pulse）** | 默认首页按业务 Tag 聚合今日/近 N 天活跃度、活跃成员、🔥 48h 热点文件、⚠️ 连续无更新静默告警，并同步融合关联的 Teams 会议结论。 |
-| **团队投入热力矩阵（Team Matrix）** | `成员 × Tag` 二维热力表（7 / 30 / 90 天），点击任意格子下钻该成员在对应业务线下的全部改动记录。 |
-| **零下载深度内容 Diff** | 支持 **Word (`.docx`)、Excel (`.xlsx` 单元格级 Diff)、PPTX（`<a:p>` 段落 + 演讲者备注 + SmartArt + 批注 + 嵌入图表 + 图片/幻灯片/版式/密级标签非文本结构变更）、PDF、Markdown/代码/JSON/CSV**；支持直连 SharePoint 拉取云端历史版本 `v(N-1) vs v(N)` 零本地落盘对比，以及 OpenAI 兼容 LLM 3 点结构化摘要。 |
-| **SharePoint 登录态巡检与自动续期** | 零请求解析 Cookie-Editor JSON `expirationDate`、`FedAuth` 内嵌时间戳与 JWT `exp`；后台每 30 分钟轻量巡检，自动合并响应头 `Set-Cookie` 滑窗续期；即将过期（`< 24h`）或已过期时在**顶部横幅、右上角通知中心、设置页**与可选 Webhook 主动提醒。 |
-| **Teams 本地会议与逐字稿解读** | 无依赖反序列化新版 Microsoft Teams 本地 IndexedDB（LevelDB + Snappy + Blink SSV + 外部 Blob），精准识别真实 SharePoint Transcript（过滤 `amsTranscript` 假阳性占位符），支持按会议系列自动继承业务 Tag 与 AI 纪要提炼。 |
-| **多云盘目录树 & 标签盘** | 仿 macOS Miller Columns 多级分栏，支持多个 OneDrive / 本地数据源独立启停与独立同步、左侧标签盘快速聚合、⌘K 全局联合检索（文件 + 会议）、可分享深链 URL 与实时 SSE 目录热更新。 |
-| **自动化预分析与定时简报** | 关注目录发生变动时后台自动预 Diff 并即时推送至通知浮层；支持按工作日/时间点定时生成 Markdown 简报并推送到 Microsoft Teams 或通用 Webhook。 |
+- **Zero Corporate IT Approval**: Works out of the box on your existing signed-in OneDrive & Teams desktop apps.
+- **Zero Automatic File Downloads**: Indexes and monitors **200,000+ cloud-only files** in milliseconds without hydrating macOS File Provider placeholders.
+- **Content-Aware Diffs & Business Pulse**: Groups document edits + Teams meeting transcripts under your own **business Tags**, surfaces **48h hotspots** and **silent project risks**, and computes deep Word / Excel / PPTX diffs on demand.
+- **100% Local-First Privacy**: Everything — SQLite index, diff snapshots, API keys, and optional SharePoint cookies — stays strictly on `127.0.0.1` inside your local `data/` directory.
 
 ---
 
-## 系统架构
+## Visual Feature Tour
+
+### 1. Tag Business Pulse & Risk Radar (Default Home)
+Organize watched folders and recurring Teams meetings under business **Tags** (`Project Apollo`, `Q2 Architecture`, `Release Readiness`, `Weekly Leadership`). Instantly spot **today's & 7-day activity**, **🔥 48h hotspot files** edited repeatedly during sprints, **⚠️ silent project alerts** when a tracked deliverable goes untouched for *N* days, and **AI meeting summaries** merged right into each Tag card.
+
+<img src="./docs/assets/preview-pulse.png" alt="Watchtower Tag Pulse Dashboard" width="100%" />
+
+---
+
+### 2. Deep Document Diff (PPTX / XLSX / DOCX / PDF) & SharePoint Version History
+Open any tracked file to inspect **what actually changed** between `v(N-1)` and `v(N)` — directly in memory from SharePoint (zero local disk download) or via on-demand local read with automatic macOS `evict`:
+- **Deep PPTX Diff**: Reconstructs clean `<a:p>` paragraphs, extracts **Speaker Notes**, **SmartArt**, **Comments**, and **Embedded Charts**, and automatically detects **non-text structural changes** (slide count delta, embedded image additions/replacements by SHA-1 hash, layout geometry shifts immune to Mac↔Windows `xmlns` noise, and **Microsoft Purview sensitivity label changes**).
+- **Cell-Level Excel Diff (`.xlsx`)**: Sheet-by-sheet spreadsheet grid diff with exact cell coordinates, column headers, and row labels.
+- **Google Docs–Style Version Rail**: Click any historical version on the right rail to compare instantly, paired with optional OpenAI-compatible 3-point LLM change summaries (*Core Change / Decisions & Risks / Impact & People*).
+- **SharePoint Auth Health & Auto-Renewal**: Parses `FedAuth` embedded expiry, Cookie-Editor JSON `expirationDate`, and JWT `exp` with zero network calls; runs lightweight background checks every 30 minutes, auto-merges sliding `Set-Cookie` renewals, and proactively alerts via top banner, notification center, and optional Webhook when `< 24h` remains.
+
+<img src="./docs/assets/preview-diff.png" alt="Watchtower Deep PPTX Diff and Version History" width="100%" />
+
+---
+
+### 3. Local Microsoft Teams Meetings & Transcript Intelligence
+Deserializes the local **New Microsoft Teams** IndexedDB (`LevelDB` + `Snappy` + `Blink SSV` + external `.blob` files) with **zero native dependencies**, recovering meetings across your OneDrive, colleagues' OneDrives, SharePoint team sites, and external partner tenants:
+- **Zero False Positives**: Distinguishes genuine SharePoint `TranscriptV2` assets from Teams' hardcoded placeholder `amsTranscript` URLs (`Transcript Available` vs. `Recording Only`).
+- **Series Tag Inheritance**: Tagging one session of a weekly recurring meeting automatically tags all past and future sessions in that series — flowing seamlessly into **Tag Pulse** and **Manager Digests**.
+- **One-Click Playback & Transcript Interpretation**: Direct links to SharePoint Stream playback, Teams Recap, Transcript API, and local VTT/text AI summarization.
+
+<img src="./docs/assets/preview-teams.png" alt="Watchtower Teams Meetings and Transcript Studio" width="100%" />
+
+---
+
+### 4. Multi-Drive Miller Columns, Tag Drives & ⌘K Unified Search
+Browse multiple OneDrive accounts (Business + Personal) in a fast macOS **Miller Columns** file explorer with per-drive independent sync, native-style cloud vs. cached icons, macOS-inspired **sidebar Tag Drives**, **⌘K** instant search across both files and Teams meetings, and copyable deep-link URLs.
+
+<img src="./docs/assets/preview-finder.png" alt="Watchtower OneDrive Miller Columns and Tag Drives" width="100%" />
+
+---
+
+## Comparison with Existing Tools
+
+| Capability | **Watchtower** | Native OneDrive Client | SharePoint Web UI | Custom Microsoft Graph API App | Generic File Watchers (`chokidar` / `fswatch`) | Notion / Confluence Feeds |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **No Azure AD / Enterprise IT Approval** | ✅ Out of the box | ✅ | ✅ | ❌ Admin consent required | ✅ | ⚠️ Workspace admin |
+| **Zero Bulk File Download (200k+ Cloud Files)** | ✅ Metadata DB only | ✅ | ✅ | ✅ | ❌ Requires local files | ✅ |
+| **Business Tag Pulse & Silent Risk Alerts** | ✅ Built-in | ❌ | ❌ | ❌ Build from scratch | ❌ | ⚠️ Manual pages |
+| **Team Focus Matrix (`Member × Tag`)** | ✅ Built-in | ❌ | ❌ | ❌ Build from scratch | ❌ | ❌ |
+| **Deep PPTX (Non-Text / Label / Media) & Excel Cell Diff** | ✅ Built-in | ❌ | ❌ Binary versions only | ❌ Build from scratch | ❌ | ⚠️ Own docs only |
+| **Cross-Org Teams Meeting & Transcript Radar** | ✅ Local IndexedDB | ❌ | ⚠️ Siloed per site | ❌ High-privilege Graph scopes | ❌ | ❌ |
+| **Multi-Drive Independent Sync (Work + Personal)** | ✅ Unified console | ⚠️ Separate instances | ❌ Per-tenant tabs | ❌ Per-tenant apps | ⚠️ Local mounts only | ❌ |
+| **100% Local-First (No External SaaS Storage)** | ✅ Local SQLite | ✅ | ❌ Cloud-only | ⚠️ Depends on host | ✅ | ❌ Cloud SaaS |
+
+---
+
+## Platform & Cloud Drive Roadmap
+
+Watchtower is currently **production-ready on macOS** (native OneDrive DBFS + SyncEngine + New Microsoft Teams IndexedDB), with modular adapters designed to expand to additional platforms and cloud drives:
+
+| Platform / Cloud Drive | Adapter | Status | Notes |
+| --- | --- | :---: | --- |
+| **macOS · OneDrive (Business & Personal)** | `macos-onedrive-dbfs` | ✅ **Production Ready** | Zero-download `dbfs.db` + `SyncEngineDatabase.db`, sub-second live change watcher, automatic `evict` after local read |
+| **macOS · New Microsoft Teams** | Built-in IndexedDB parser | ✅ **Production Ready** | Pure Node.js LevelDB + Snappy + Blink SSV + external Blob decoder |
+| **Local Folders / Mounted Drives** | `generic-filesystem` | ✅ **Available** | Works on macOS / Windows / Linux for any local or mounted directory |
+| **Windows · OneDrive** | `sync-engine-only` | 🚧 **Beta / Next** | Reads `%LOCALAPPDATA%/Microsoft/OneDrive/settings/*/SyncEngineDatabase.db` + Windows Teams IndexedDB |
+| **Google Drive / Dropbox / iCloud Drive** | Dedicated metadata adapters | 🗺️ **Roadmap** | Zero-download metadata adapters & native placeholder awareness |
+| **English UI Localization (i18n)** | Web Console | 🗺️ **Roadmap** | Full EN / ZH runtime language toggle in Settings |
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Local["本地只读数据源（免企业应用审批）"]
-    OD["OneDrive DBFS / SyncEngine / 本地目录"]
-    TM["Microsoft Teams 本地 IndexedDB + Blob"]
-    SP["SharePoint REST（可选 · 浏览器 Cookie / Bearer）"]
+  subgraph Local["Local Read-Only Sources (No Enterprise App Approval)"]
+    OD["OneDrive DBFS / SyncEngine / Local Folder"]
+    TM["Microsoft Teams Local IndexedDB + Blobs"]
+    SP["SharePoint REST (Optional · Cookie / Bearer)"]
   end
 
-  subgraph Server["Watchtower Server（Node 24 · Fastify 5 · node:sqlite）"]
-    AD["多云适配器 & 实时增量 Watcher"]
-    DE["深度 Diff 引擎（DOCX / XLSX / PPTX / PDF）"]
-    SM["SharePoint 登录态巡检 & 自动续期"]
-    AI["自动预分析队列 & 定时简报调度"]
-    DB[("本地 SQLite\nmeta.db + state.db")]
-    SSE["SSE 实时推送中心"]
+  subgraph Server["Watchtower Server (Node 24 · Fastify 5 · node:sqlite)"]
+    AD["Multi-Drive Adapters & Live Watcher"]
+    DE["Deep Diff Engine (DOCX / XLSX / PPTX / PDF)"]
+    SM["SharePoint Auth Monitor & Auto-Renewal"]
+    AI["Auto Pre-Diff Queue & Digest Scheduler"]
+    DB[("Local SQLite\nmeta.db + state.db")]
+    SSE["SSE Real-Time Hub"]
   end
 
-  subgraph Web["Web 控制台（React 19 · TypeScript · shadcn/ui · Redux）"]
-    UI["业务脉搏 · 热力矩阵 · 实时流 · 周报 · 云盘树 · Teams · 独立设置页"]
+  subgraph Web["Web Console (React 19 · TypeScript · shadcn/ui · Redux)"]
+    UI["Tag Pulse · Team Matrix · Live Stream · Digest · Drive Tree · Teams · Settings"]
   end
 
   OD --> AD --> DB
@@ -79,161 +140,134 @@ flowchart LR
 
 ---
 
-## 🤖 让 AI Agent 自动安装、配置与运行（AI-Ready）
+## 🤖 AI-Agent Ready Quickstart
 
-本仓库内置了 [`AGENTS.md`](./AGENTS.md) 机器可读运行指南与无头配置 API。你可以直接把下面这段提示词复制给 **Claude Code / Codex / Cursor / Antigravity / Windsurf** 等任意 AI Agent，让它替你全自动完成安装、校验、云盘探测与启动：
+Watchtower ships with a machine-readable [`AGENTS.md`](./AGENTS.md) guide and headless HTTP APIs so AI coding agents (**Claude Code, Codex, Cursor, Antigravity, Windsurf**, etc.) can clone, verify, configure, and launch it autonomously.
+
+Copy and paste this prompt to your AI coding agent:
 
 ```text
-请帮我部署并运行这个仓库 https://github.com/kongdayan/onedrive-watchtower ：
-1. 检查本机 Node.js（需要 >= 22.5，推荐 24）和 pnpm 是否就绪；
-2. 克隆仓库并阅读根目录的 AGENTS.md；
-3. 执行 pnpm install 和 pnpm run verify 确认安全扫描、lint、类型检查、测试与构建全部通过；
-4. 启动服务（pnpm start:fast，默认监听 http://127.0.0.1:8765）；
-5. 调用 GET /api/health 与 GET /api/settings/discover 检查本机自动探测到的 OneDrive / 云盘数据源；
-6. 若已探测到可用数据源且尚未构建索引，帮我确认后通过 POST /api/snapshot/rebuild 建好目录索引，并告诉我打开 http://127.0.0.1:8765 访问。
+Please set up and run https://github.com/kongdayan/onedrive-watchtower locally:
+1. Verify Node.js (>= 22.5, Node 24 recommended) and pnpm are installed.
+2. Clone the repo and read AGENTS.md at the repository root.
+3. Run `pnpm install` and `pnpm run verify` to confirm secret scan, lint, typecheck, tests, and build all pass.
+4. Start the server (`pnpm start:fast`, default http://127.0.0.1:8765).
+5. Call `GET /api/health` and `GET /api/settings/discover` to inspect auto-detected local OneDrive / cloud sources.
+6. Confirm the discovered drive sources with me, rebuild the snapshot via `POST /api/snapshot/rebuild`, and let me know when http://127.0.0.1:8765 is ready.
 ```
 
-### AI / 自动化无头配置接口
-
-服务端启动后，支持完全通过 HTTP API 完成初始化与运维（无需手动点页面）：
+### Headless API Operations
 
 ```bash
-# 1. 健康检查
+# Health check
 curl -fsS http://127.0.0.1:8765/api/health
 
-# 2. 自动探测本机 OneDrive / 云盘路径（macOS DBFS、SyncEngine、本地目录）
+# Auto-detect local OneDrive / cloud drive databases
 curl -fsS http://127.0.0.1:8765/api/settings/discover
 
-# 3. 触发云盘目录快照同步（零下载）
+# Rebuild virtual drive snapshot (zero file downloads)
 curl -fsS -X POST http://127.0.0.1:8765/api/snapshot/rebuild
 
-# 4. 扫描本机 Microsoft Teams 会议记录缓存
+# Scan local Microsoft Teams meeting cache (IndexedDB)
 curl -fsS -X POST http://127.0.0.1:8765/api/teams/scan -H 'Content-Type: application/json' -d '{}'
 
-# 5. 检查 SharePoint 登录态健康状态（零网络请求）
+# Check SharePoint credential expiry status (zero network calls)
 curl -fsS http://127.0.0.1:8765/api/settings/sharepoint/status
 ```
 
 ---
 
-## 快速开始（手动安装）
+## Manual Installation & Quickstart
 
-### 前置依赖
-- **Node.js `>= 22.5.0`**（推荐 **Node 24 LTS**，使用内置 `node:sqlite`，无需 Python/C++ 原生编译）
-- **pnpm `>= 9`**（可用 `corepack enable` 启用）
+### Prerequisites
+- **Node.js `>= 22.5.0`** (**Node 24 LTS** recommended — uses built-in `node:sqlite`, zero native C++/Python compilation)
+- **pnpm `>= 9`** (`corepack enable`)
 
-### 安装与一行命令启动
+### Install & Run in One Command
 
 ```bash
-# 1. 克隆仓库
+# 1. Clone repository
 git clone https://github.com/kongdayan/onedrive-watchtower.git
 cd onedrive-watchtower
 
-# 2. 安装依赖（同时会自动激活 .githooks/pre-commit 提交前安全钩子）
+# 2. Install dependencies (automatically enables .githooks/pre-commit via `prepare`)
 pnpm install
 
-# 3. 一行命令构建并启动单进程生产服务（托管前端 + REST/SSE API + 后台实时同步）
+# 3. Build and launch single-process production server (UI + REST/SSE API + live watcher)
 pnpm start
 ```
 
-打开浏览器访问：**http://127.0.0.1:8765**
+Open **http://127.0.0.1:8765** in your browser.
 
-> 已构建过产物时，可直接用 `pnpm start:fast` 秒级启动；开发调试请运行 `pnpm dev`（前端 Vite HMR + 后端热重载）。
-
-### 跨平台数据源支持
-
-| 适配器类型 | 适用平台 | 工作方式 |
-| --- | --- | --- |
-| `macos-onedrive-dbfs` | macOS（推荐） | 只读解析 OneDrive `dbfs.db` + `SyncEngineDatabase.db`，毫秒级增量监听，零下载 |
-| `sync-engine-only` | macOS / Windows | 解析 OneDrive `SyncEngineDatabase.db` 元数据，跨平台免下载 |
-| `generic-filesystem` | macOS / Windows / Linux | 监听任意本地目录 / Google Drive / Dropbox / iCloud 挂载目录 |
+> Use `pnpm start:fast` for instant startup when already built, or `pnpm dev` for frontend Vite HMR + backend hot reload.
 
 ---
 
-## 配置与环境变量
+## Configuration & Environment Variables
 
-### 1. 服务端运行环境变量（可选 `.env`）
+### 1. Server Runtime Environment Variables (Optional `.env`)
 
-服务端启动时会自动读取根目录的可选 `.env` 文件（已 gitignore，可从 [`.env.example`](./.env.example) 复制）：
+On startup, Watchtower automatically loads an optional `.env` file at the repository root (gitignored; copy from [`.env.example`](./.env.example)):
 
 ```bash
 cp .env.example .env
 ```
 
-| 环境变量 | 默认值 | 说明 |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `WATCHTOWER_HOST` | `127.0.0.1` | Fastify HTTP/SSE 绑定地址（强烈建议保持仅本机监听） |
-| `WATCHTOWER_PORT` | `8765` | 服务监听端口（若未设置则回退读取 `PORT`） |
-| `WATCHTOWER_DATA_DIR` | `./data` | 本地 SQLite 数据库与监听游标存放目录（**切勿**放在 macOS `~/Library/CloudStorage` 内） |
+| `WATCHTOWER_HOST` | `127.0.0.1` | Fastify HTTP/SSE bind address (keep localhost-only unless intentionally exposed) |
+| `WATCHTOWER_PORT` | `8765` | Server listening port (falls back to `PORT` if unset) |
+| `WATCHTOWER_DATA_DIR` | `./data` | Directory for local SQLite databases and watcher cursor (**never** place inside macOS `~/Library/CloudStorage`) |
 
-> Windows 平台下自动探测功能还会只读参考系统自带环境变量 `LOCALAPPDATA` 与 `USERPROFILE`，无需手动配置。
+> On Windows, auto-discovery also reads standard OS variables (`LOCALAPPDATA`, `USERPROFILE`) automatically.
 
-### 2. 业务配置（Web 设置页 `/settings/*`）
+### 2. Application Settings (Web UI `/settings/*`)
 
-为避免明文密钥散落在环境变量或脚本中，以下业务配置均在页面可视化管理，并仅保存在本机 `${WATCHTOWER_DATA_DIR}/watchlist_state.db`：
+Credentials and workspace preferences are managed visually in the Web UI and stored exclusively in local `${WATCHTOWER_DATA_DIR}/watchlist_state.db`:
 
-- **数据源（`/settings/sources`）**：多云盘路径选择、顶层目录范围勾选、单盘独立同步，以及可选 SharePoint Cookie / Bearer Token 配置与登录态巡检。
-- **Teams 会议（`/settings/teams`）**：新版 Teams IndexedDB 路径（留空自动探测 macOS / Windows 默认路径）与立即扫描。
-- **推送自动化（`/settings/automation`）**：OpenAI 兼容 LLM（`baseUrl` / `model` / `apiKey`）、Microsoft Teams / 通用 Webhook、后台自动预 Diff 与定时简报推送排期。
-- **系统常规（`/settings/general`）**：静默天数阈值、热点时间窗、Diff 大小上限、阅后自动释放本地缓存（`evict`）及运行性能与存储诊断。
+- **Sources (`/settings/sources`)**: Multi-drive paths, top-level folder scoping, per-drive sync, and optional SharePoint Cookie/Bearer credential with live expiry monitoring & 1-click health check.
+- **Teams (`/settings/teams`)**: Local Teams IndexedDB path (blank = auto-detect) and manual re-scan.
+- **Automation (`/settings/automation`)**: OpenAI-compatible LLM (`baseUrl`, `model`, `apiKey`), Microsoft Teams / Generic Webhook, background auto pre-diff queue, and scheduled Tag Digest delivery.
+- **General (`/settings/general`)**: Silent alert threshold, hotspot window, max diff size, auto-evict toggle, and live runtime/storage diagnostics.
 
 ---
 
-## CI/CD 与提交前安全守卫
+## CI/CD & Pre-Commit Security Guard
 
-### GitHub Actions CI（[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)）
+### GitHub Actions CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml))
+Every push to `main`, pull request, and manual `workflow_dispatch` runs a 5-stage gate:
+1. **`pnpm security:scan`** — Zero-dependency secret, cookie, tenant-domain, and personal-path scan
+2. **`pnpm lint`** — ESLint Flat Config (strict zero-`any` + React Hooks rules)
+3. **`pnpm typecheck`** — TypeScript strict check across `shared`, `server`, and `web`
+4. **`pnpm test`** — Full server & web Vitest suites
+5. **`pnpm build`** — Production build verification
 
-每次向 `main` 推送、发起 Pull Request 或手动触发 `workflow_dispatch`，自动执行 5 道质量与安全门禁：
+### Local Pre-Commit Hook ([`.githooks/pre-commit`](./.githooks/pre-commit))
+Running `pnpm install` automatically configures `git config core.hooksPath .githooks` so [`scripts/secret-guard.mjs`](./scripts/secret-guard.mjs) inspects staged files before every commit:
+- Blocks local SQLite DBs & sensitive files (`data/`, `*.db*`, `.env*` except `.env.example`, `*.pem`/`*.key`, `*cookies*.json`)
+- Blocks leaked API keys, private keys, JWTs, Bearer tokens, SharePoint `FedAuth`/`rtFa`/`SPA_RT` cookies (raw or Cookie-Editor JSON), and real Webhook URLs
+- Blocks non-placeholder `*.sharepoint.com|cn` tenant URLs, personal `/Users/<username>` / `C:\Users\<username>` paths, and your current OS username dynamically at runtime
+- Supports an optional gitignored `.secret-guard.local.json` (copy from [`.secret-guard.local.example.json`](./.secret-guard.local.example.json)) for private company or internal project blocklists
 
-1. **Secret & Sensitive Data Guard**（`pnpm security:scan`）— 全量扫描密钥、Cookie、私钥、非占位符企业 SharePoint 域名与个人路径
-2. **ESLint Flat Config**（`pnpm lint`）— 强制零 `any` 与 React Hooks 规范
-3. **TypeScript Strict**（`pnpm typecheck`）— `shared` / `server` / `web` 三包联合类型检查
-4. **Unit & Integration Tests**（`pnpm test`）— Vitest 前后端全量自动化测试
-5. **Production Build**（`pnpm build`）— 三包完整构建校验
+### Useful Scripts
 
-### 本地 Pre-Commit 安全钩子（[`.githooks/pre-commit`](./.githooks/pre-commit)）
-
-执行 `pnpm install` 后会自动设置 `git config core.hooksPath .githooks`，在每次 `git commit` 前由零依赖脚本 [`scripts/secret-guard.mjs`](./scripts/secret-guard.mjs) 检查暂存区：
-
-- 拦截本地数据库与敏感文件：`data/`、`*.db`、`*.sqlite*`、`.env*`（放行 `.env.example`）、`*.pem`/`*.key`、`*cookies*.json`
-- 拦截密钥与登录态：OpenAI/Anthropic/Google/AWS/GitHub/GitLab/Slack Key、PEM 私钥、JWT、Bearer Token、SharePoint `FedAuth`/`rtFa`/`SPA_RT`（含 Cookie-Editor JSON）与真实 Webhook URL
-- 拦截企业与个人硬编码：非占位符的 `*.sharepoint.com|cn` 租户域名、包含用户名的 `/Users/<username>` / `C:\Users\<username>` 路径以及当前系统用户名
-- **私有敏感词扩展（不进 Git）**：可复制 [`.secret-guard.local.example.json`](./.secret-guard.local.example.json) 为 `.secret-guard.local.json`（已 gitignore），填入团队或项目私有禁用词
-
-### 常用研发命令
-
-| 命令 | 用途 |
+| Script | Purpose |
 | --- | --- |
-| `pnpm run verify` | 本地一键运行全部 5 道 CI 门禁（安全扫描 + Lint + Typecheck + 测试 + 构建） |
-| `pnpm run security:scan` | 对仓库全部已追踪文件执行敏感信息扫描 |
-| `pnpm run security:staged` | 仅扫描当前 Git 暂存区（与 `pre-commit` 钩子一致） |
-| `pnpm test` | 运行全部后端与前端 Vitest 单测 |
-| `pnpm dev` | 启动前后端联合热更新开发环境 |
-| `pnpm start` | 构建并启动单进程生产服务 |
+| `pnpm run verify` | Run all 5 CI gates locally (`security:scan` + `lint` + `typecheck` + `test` + `build`) |
+| `pnpm run security:scan` | Scan all tracked files for secrets or hardcoded tenant info |
+| `pnpm run security:staged` | Scan only staged Git changes (same check run by `pre-commit`) |
+| `pnpm test` | Run all backend & frontend Vitest tests |
+| `pnpm dev` | Start dev mode (Vite HMR + live backend reload) |
+| `pnpm start` | Build and start production single-process server |
 
 ---
 
-## 目录结构
+## Privacy & Security Guarantees
 
-```text
-.
-├── .github/workflows/ci.yml       # GitHub Actions CI 5 道质量与安全门禁
-├── .githooks/pre-commit           # 提交前敏感信息拦截钩子
-├── scripts/secret-guard.mjs       # 零依赖安全扫描器
-├── AGENTS.md                      # AI Agent 自动安装与运维指南
-├── .env.example                   # 运行时环境变量模板
-├── packages/
-│   ├── shared/                    # 前后端共享领域类型与动作字典
-│   ├── server/                    # Fastify 5 API、node:sqlite、多云适配器、Diff/Teams/SharePoint 巡检引擎
-│   └── web/                       # React 19 + shadcn/ui + Redux Toolkit 控制台
-└── data/                          # 运行时本地数据库与游标（已 gitignore）
-```
-
-## 隐私与安全声明
-
-- Watchtower 默认仅绑定 `127.0.0.1`，所有文件索引、会议缓存、LLM API Key、Webhook URL 与 SharePoint 凭证均仅存储在你本机 `data/` 目录中。
-- SharePoint 请求严格校验同源 `https://*.sharepoint.com|cn|sharepoint-df.com` 且禁用自动跨站重定向，凭证绝不外泄。
-- 若启用“自动释放本地文件”，仅对读取前原本为“仅云端（`dataless`）”的文件执行 `evict`，绝不删除你主动离线保留的本地文件。
+- Binds to `127.0.0.1` by default; zero telemetry and zero external cloud relays.
+- SharePoint requests enforce strict same-origin `https://*.sharepoint.com|cn|sharepoint-df.com` host validation with manual redirect handling so cookies are never leaked across origins.
+- Local SQLite access explicitly refuses paths under macOS `~/Library/CloudStorage` to guarantee File Provider placeholders are never accidentally hydrated.
+- Optional post-diff `evict` only evicts files that were originally cloud-only (`dataless`) before reading — never removing files you chose to keep offline.
 
 ## License
 
