@@ -72,7 +72,7 @@ beforeEach(() => {
       is_folder INTEGER DEFAULT 0,ext TEXT DEFAULT 'md',size INTEGER DEFAULT 42,materialized INTEGER DEFAULT 0,
       modified_by TEXT,actions_json TEXT,synced_at INTEGER,mtime INTEGER,received_at INTEGER);
     CREATE TABLE doc_snapshots(item_id INTEGER PRIMARY KEY,path TEXT,content_hash TEXT,
-      text_content TEXT,updated_at INTEGER,modified_by TEXT);
+      text_content TEXT,updated_at INTEGER,modified_by TEXT,structure_json TEXT NOT NULL DEFAULT '');
     CREATE TABLE doc_diff_cache(item_id INTEGER PRIMARY KEY,result_json TEXT,analyzed_at INTEGER);
   `);
   meta.exec(`CREATE TABLE items(id INTEGER PRIMARY KEY,parent_id INTEGER,name TEXT,is_folder INTEGER,
@@ -576,33 +576,26 @@ describe('digest and delivery', () => {
   it('validates URLs, formats all providers and reports delivery failures without throwing', async () => {
     const mock = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ code: 0 }))
       .mockResolvedValueOnce(new Response('1'))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(Response.json({ code: 400 }))
       .mockResolvedValueOnce(new Response('', { status: 403 }))
       .mockRejectedValueOnce(new Error('offline'));
     vi.stubGlobal('fetch', mock);
-    const send = (provider: 'feishu' | 'teams' | 'generic', url = 'https://example.invalid/hook') =>
+    const send = (provider: 'teams' | 'generic', url = 'https://example.invalid/hook') =>
       sendDigestWebhook({ enabled: true, provider, url }, 'Title', 'Body');
     expect((await send('teams', 'file:///tmp')).ok).toBe(false);
     expect((await send('generic', 'bad')).ok).toBe(false);
     expect((await sendDigestWebhook(settings.webhook, 'T', 'B')).ok).toBe(false);
     expect(mock).not.toHaveBeenCalled();
-    for (const provider of ['feishu', 'teams', 'generic'] as const)
+    for (const provider of ['teams', 'generic'] as const)
       expect((await send(provider)).ok).toBe(true);
     const bodies = mock.mock.calls.map(([, opts]) => JSON.parse(opts.body));
-    expect(bodies[0]).toMatchObject({
-      msg_type: 'interactive',
-      card: { elements: [{ content: 'Body' }] },
-    });
-    expect(bodies[1].attachments[0].content.type).toBe('AdaptiveCard');
-    expect(bodies[2]).toMatchObject({
+    expect(bodies[0].attachments[0].content.type).toBe('AdaptiveCard');
+    expect(bodies[1]).toMatchObject({
       title: 'Title',
       markdown: 'Body',
       sent_at: expect.any(String),
     });
-    expect((await send('feishu')).ok).toBe(false);
     expect(await send('teams')).toMatchObject({ ok: false, status: 403 });
     expect((await send('generic')).ok).toBe(false);
   });

@@ -3,7 +3,7 @@ import { AlertTriangle, Bell, CheckCheck, Sparkles, X } from 'lucide-react';
 import type { UpdateEvent } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import type { RootState } from '@/store';
-import { dismiss, markRead } from '@/store/appSlice';
+import { dismiss, markRead, openDiff, openSettings } from '@/store/appSlice';
 import { cn, formatBytes, formatTimeShort } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
@@ -65,8 +65,12 @@ function Alert({ event: e, onInteract }: { event: UpdateEvent; onInteract?: () =
 
 export function Notifications() {
   const d = useAppDispatch();
-  const { alerts, unreadWatched } = useAppSelector((s) => s.app);
+  const { alerts, unreadWatched, sharepointStatus } = useAppSelector((s) => s.app);
   const [open, set] = useState(false);
+  const spAlertState =
+    sharepointStatus?.state === 'expired' || sharepointStatus?.state === 'expiring_soon'
+      ? sharepointStatus.state
+      : null;
 
   function markSingleRead(e: UpdateEvent) {
     if (!e.is_read && e.id > 0) void d(markRead([e.id]));
@@ -77,8 +81,13 @@ export function Notifications() {
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" aria-label="通知" className="relative">
           <Bell />
-          {unreadWatched > 0 && (
-            <span className="absolute top-1 right-1 size-2 rounded-full bg-red-500" />
+          {(unreadWatched > 0 || spAlertState) && (
+            <span
+              className={cn(
+                'absolute top-1 right-1 size-2 rounded-full',
+                unreadWatched > 0 || spAlertState === 'expired' ? 'bg-red-500' : 'bg-amber-500',
+              )}
+            />
           )}
         </Button>
       </PopoverTrigger>
@@ -96,7 +105,48 @@ export function Notifications() {
           </Button>
         </div>
         <div className="max-h-[65vh] divide-y overflow-auto">
-          {!alerts.length && <p className="sub p-5 text-center">暂无关注通知</p>}
+          {spAlertState && sharepointStatus && (
+            <div
+              className={cn(
+                'space-y-2 p-3.5 text-xs',
+                spAlertState === 'expired'
+                  ? 'bg-red-500/[0.08] text-red-700 dark:text-red-300'
+                  : 'bg-amber-500/[0.08] text-amber-800 dark:text-amber-300',
+              )}
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-semibold">
+                    {spAlertState === 'expired'
+                      ? 'SharePoint 登录态已过期'
+                      : 'SharePoint 登录态即将过期'}
+                  </p>
+                  <p className="leading-relaxed opacity-90">{sharepointStatus.message}</p>
+                  {sharepointStatus.expires_at && (
+                    <p className="text-[11px] opacity-75">
+                      预计到期：{formatTimeShort(sharepointStatus.expires_at)}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant={spAlertState === 'expired' ? 'destructive' : 'outline'}
+                onClick={() => {
+                  d(openDiff(null));
+                  d(openSettings('sources'));
+                  set(false);
+                }}
+              >
+                立即更新 Cookie
+              </Button>
+            </div>
+          )}
+          {!alerts.length && !spAlertState && (
+            <p className="sub p-5 text-center">暂无关注通知</p>
+          )}
           {alerts.map((e) => (
             <div
               key={e.id}

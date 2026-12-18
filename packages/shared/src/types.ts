@@ -83,7 +83,7 @@ export interface LlmConfig {
 export interface WebhookConfig {
   enabled: boolean;
   url: string;
-  provider: 'feishu' | 'teams' | 'generic';
+  provider: 'teams' | 'generic';
 }
 
 export interface SharePointAuthConfig {
@@ -91,6 +91,28 @@ export interface SharePointAuthConfig {
   authMode: 'cookie' | 'bearer';
   /** User-supplied SharePoint Cookie header (FedAuth/rtFa) or OAuth Bearer token */
   credential: string;
+}
+
+export type SharePointHealthState =
+  | 'disabled'
+  | 'unconfigured'
+  | 'valid'
+  | 'expiring_soon'
+  | 'expired'
+  | 'error';
+
+export interface SharePointAuthStatus {
+  state: SharePointHealthState;
+  auth_mode: 'cookie' | 'bearer';
+  expires_at: number | null;
+  expires_source?: 'cookie_json' | 'fedauth_xml' | 'jwt_exp' | 'unknown';
+  remaining_sec: number | null;
+  last_checked_at: number | null;
+  last_renewed_at: number | null;
+  site_title?: string;
+  user_title?: string;
+  user_email?: string;
+  message: string;
 }
 
 export interface TeamsConfig {
@@ -321,6 +343,7 @@ export interface RootsResponse {
   watcher: WatcherStatus;
   perf: PerfMetrics;
   source_statuses?: DriveSourceSyncStatus[];
+  sharepoint_status?: SharePointAuthStatus;
 }
 
 export interface ChildrenResponse {
@@ -566,6 +589,12 @@ export interface CloudVersionsResponse {
   error?: string;
 }
 
+export interface DocStructuralChange {
+  category: 'slides' | 'media' | 'layout' | 'label' | 'notes' | 'comments' | 'metadata';
+  label: string;
+  detail: string;
+}
+
 export interface DocDiffResult {
   item_id: number;
   name: string;
@@ -589,6 +618,7 @@ export interface DocDiffResult {
   new_text?: string;
   sheets?: PreviewSheet[];
   sheet_diffs?: SheetDiff[];
+  structural_changes?: DocStructuralChange[];
   excerpt: string;
   summary: DiffStructuredSummary;
   was_cloud_only: boolean;

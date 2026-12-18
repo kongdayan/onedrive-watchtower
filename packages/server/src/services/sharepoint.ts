@@ -2,6 +2,299 @@ import type { CloudFileVersion, SharePointAuthConfig } from '@watchtower/shared'
 
 const GUID_RE = /\{?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\}?/;
 const ALLOWED_HOST_SUFFIXES = ['.sharepoint.com', '.sharepoint.cn', '.sharepoint-df.com'];
+const AUTH_COOKIE_NAMES = new Set(['fedauth', 'rtfa']);
+
+export class SharePointAuthError extends Error {
+  readonly isAuthError = true;
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'SharePointAuthError';
+    this.status = status;
+  }
+}
+
+export interface SharePointAuthObserver {
+  onAuthFailure?: (message: string, status: number, config: SharePointAuthConfig) => void;
+  onSetCookies?: (setCookieHeaders: string[], config: SharePointAuthConfig) => void;
+}
+
+let activeAuthObserver: SharePointAuthObserver | null = null;
+
+export function setSharePointAuthObserver(observer: SharePointAuthObserver | null) {
+  activeAuthObserver = observer;
+}
+
+export interface CredentialExpiryInfo {
+  expires_at: number | null;
+  expires_source: 'cookie_json' | 'fedauth_xml' | 'jwt_exp' | 'unknown';
+  remaining_sec: number | null;
+}
+
+function decodeFedAuthExpiry(fedAuthValue: string): number | null {
+  const candidates = [fedAuthValue.trim()];
+  try {
+    const decodedUri = decodeURIComponent(fedAuthValue.trim());
+    if (decodedUri !== candidates[0]) candidates.push(decodedUri);
+  } catch {
+    /* Ignore malformed URI escape sequences. */
+  }
+  const FILETIME_EPOCH_OFFSET = 116444736000000000n;
+  for (const cand of candidates) {
+    if (!cand) continue;
+    try {
+      const xml = Buffer.from(cand, 'base64').toString('utf8');
+      if (!xml.includes('<SP>')) continue;
+      let maxSec = 0;
+      for (const m of xml.matchAll(/\b(13\d{16})\b/g)) {
+        const raw = m[1];
+        if (!raw) continue;
+        const sec = Number((BigInt(raw) - FILETIME_EPOCH_OFFSET) / 10_000_000n);
+        if (sec > 1_500_000_000 && sec < 2_600_000_000 && sec > maxSec) {
+          maxSec = sec;
+        }
+      }
+      if (maxSec > 0) return maxSec;
+    } catch {
+      /* Ignore non-base64 FedAuth values. */
+    }
+  }
+  return null;
+}
+
+function decodeJwtExpiry(rawToken: string): number | null {
+  const clean = rawToken
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+  const parts = clean.split('.');
+  if (parts.length < 2 || !parts[1]) return null;
+  try {
+    const json = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const payload = JSON.parse(json) as { exp?: unknown };
+    if (typeof payload.exp === 'number' && Number.isFinite(payload.exp) && payload.exp > 1_000_000_000) {
+      return Math.floor(payload.exp);
+    }
+  } catch {
+    /* Not a valid JWT payload. */
+  }
+  return null;
+}
+
+/**
+ * Parses credential expiry purely locally (zero network calls) from:
+ * 1) Bearer JWT `exp` claim
+ * 2) Cookie-Editor JSON `expirationDate` on `FedAuth` / `rtFa`
+ * 3) Embedded Windows FILETIME expiry inside `FedAuth` Base64 `<SP>` XML
+ */
+export function inspectSharePointCredentialExpiry(
+  config: SharePointAuthConfig | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): CredentialExpiryInfo {
+  const raw = config?.credential?.trim() ?? '';
+  if (!raw) return { expires_at: null, expires_source: 'unknown', remaining_sec: null };
+
+  if (config?.authMode === 'bearer') {
+    const exp = decodeJwtExpiry(raw);
+    if (exp !== null) {
+      return { expires_at: exp, expires_source: 'jwt_exp', remaining_sec: exp - nowSec };
+    }
+    return { expires_at: null, expires_source: 'unknown', remaining_sec: null };
+  }
+
+  let fedAuthValue = '';
+  if (raw.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const expList: number[] = [];
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Record<string, unknown>;
+          const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+          const lower = name.toLowerCase();
+          const value = typeof rec.value === 'string' ? rec.value : '';
+          const domain = typeof rec.domain === 'string' ? rec.domain.toLowerCase() : '';
+          if (domain && !domain.includes('sharepoint')) continue;
+          if (lower === 'fedauth' && value) fedAuthValue = value;
+          if (
+            AUTH_COOKIE_NAMES.has(lower) &&
+            typeof rec.expirationDate === 'number' &&
+            Number.isFinite(rec.expirationDate) &&
+            rec.expirationDate > 1_000_000_000
+          ) {
+            expList.push(Math.floor(rec.expirationDate));
+          }
+        }
+        if (expList.length) {
+          const earliest = Math.min(...expList);
+          return {
+            expires_at: earliest,
+            expires_source: 'cookie_json',
+            remaining_sec: earliest - nowSec,
+          };
+        }
+      }
+    } catch {
+      /* Fall back to raw cookie string extraction. */
+    }
+  }
+
+  if (!fedAuthValue) {
+    const m = /(?:^|;\s*)FedAuth=([^;\r\n]+)/i.exec(raw.replace(/^Cookie:\s*/i, ''));
+    if (m?.[1]) fedAuthValue = m[1].trim();
+  }
+  if (fedAuthValue) {
+    const xmlExp = decodeFedAuthExpiry(fedAuthValue);
+    if (xmlExp !== null) {
+      return {
+        expires_at: xmlExp,
+        expires_source: 'fedauth_xml',
+        remaining_sec: xmlExp - nowSec,
+      };
+    }
+  }
+  return { expires_at: null, expires_source: 'unknown', remaining_sec: null };
+}
+
+/**
+ * Merges refreshed `FedAuth` / `rtFa` values from SharePoint `Set-Cookie` response headers
+ * back into the user's stored credential (preserving Cookie-Editor JSON or raw Cookie string format).
+ */
+export function mergeRenewedSetCookies(
+  rawCredential: string,
+  setCookieHeaders: string[],
+  nowSec = Math.floor(Date.now() / 1000),
+): { updated: boolean; credential: string; names: string[] } {
+  const updates = new Map<string, { name: string; value: string; expiresAt?: number }>();
+  for (const header of setCookieHeaders) {
+    const segments = header.split(';').map((s) => s.trim()).filter(Boolean);
+    const first = segments[0];
+    if (!first) continue;
+    const eq = first.indexOf('=');
+    if (eq <= 0) continue;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    const lower = name.toLowerCase();
+    if (!AUTH_COOKIE_NAMES.has(lower) || !value || value.toLowerCase() === 'deleted') continue;
+
+    let expiresAt: number | undefined;
+    let revoked = false;
+    for (const attr of segments.slice(1)) {
+      const aEq = attr.indexOf('=');
+      if (aEq <= 0) continue;
+      const k = attr.slice(0, aEq).trim().toLowerCase();
+      const v = attr.slice(aEq + 1).trim();
+      if (k === 'max-age') {
+        const secs = Number(v);
+        if (Number.isFinite(secs)) {
+          if (secs <= 0) revoked = true;
+          else expiresAt = nowSec + Math.floor(secs);
+        }
+      } else if (k === 'expires') {
+        const ms = Date.parse(v);
+        if (Number.isFinite(ms)) {
+          const sec = Math.floor(ms / 1000);
+          if (sec <= nowSec) revoked = true;
+          else expiresAt = sec;
+        }
+      }
+    }
+    if (!revoked) {
+      updates.set(lower, { name, value, expiresAt });
+    }
+  }
+  if (!updates.size) return { updated: false, credential: rawCredential, names: [] };
+
+  const trimmed = rawCredential.trim();
+  const changedNames: string[] = [];
+
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const arr = parsed.map((entry) =>
+          entry && typeof entry === 'object' ? { ...(entry as Record<string, unknown>) } : entry,
+        );
+        for (const [lower, upd] of updates) {
+          const existing = arr.find(
+            (e) =>
+              e &&
+              typeof e === 'object' &&
+              typeof (e as Record<string, unknown>).name === 'string' &&
+              String((e as Record<string, unknown>).name).trim().toLowerCase() === lower,
+          ) as Record<string, unknown> | undefined;
+          if (existing) {
+            if (existing.value !== upd.value || (upd.expiresAt && existing.expirationDate !== upd.expiresAt)) {
+              existing.value = upd.value;
+              if (upd.expiresAt) {
+                existing.expirationDate = upd.expiresAt;
+                existing.session = false;
+              }
+              changedNames.push(upd.name);
+            }
+          } else {
+            arr.push({
+              domain: '.sharepoint.com',
+              name: upd.name,
+              path: '/',
+              secure: true,
+              httpOnly: true,
+              session: !upd.expiresAt,
+              ...(upd.expiresAt ? { expirationDate: upd.expiresAt } : {}),
+              value: upd.value,
+            });
+            changedNames.push(upd.name);
+          }
+        }
+        if (changedNames.length) {
+          return {
+            updated: true,
+            credential: JSON.stringify(arr, null, 2),
+            names: changedNames,
+          };
+        }
+        return { updated: false, credential: rawCredential, names: [] };
+      }
+    } catch {
+      /* Fall back to raw Cookie string merge. */
+    }
+  }
+
+  const cleanRaw = trimmed.replace(/[\r\n]+/g, ' ').replace(/^Cookie:\s*/i, '');
+  const parts = cleanRaw
+    .split(';')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const nextParts: string[] = [];
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) {
+      nextParts.push(part);
+      continue;
+    }
+    const name = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    const lower = name.toLowerCase();
+    const upd = updates.get(lower);
+    if (upd) {
+      seen.add(lower);
+      if (val !== upd.value) changedNames.push(upd.name);
+      nextParts.push(`${name}=${upd.value}`);
+    } else {
+      nextParts.push(part);
+    }
+  }
+  for (const [lower, upd] of updates) {
+    if (!seen.has(lower)) {
+      changedNames.push(upd.name);
+      nextParts.push(`${upd.name}=${upd.value}`);
+    }
+  }
+  if (!changedNames.length) return { updated: false, credential: rawCredential, names: [] };
+  return { updated: true, credential: nextParts.join('; '), names: changedNames };
+}
 
 export function extractSharePointGuid(etag: string | null | undefined): string | null {
   if (!etag) return null;
@@ -116,10 +409,32 @@ async function spFetch(
     throw new Error(`无法连接 SharePoint：${msg}`);
   }
   if (response.status >= 300 && response.status < 400) {
-    throw new Error(authErrorMessage(response.status, response.headers.get('location')));
+    const loc = response.headers.get('location');
+    const msg = authErrorMessage(response.status, loc);
+    if (loc && /login\.microsoftonline|login\.live|_forms|authenticate/i.test(loc)) {
+      activeAuthObserver?.onAuthFailure?.(msg, response.status, config);
+      throw new SharePointAuthError(msg, response.status);
+    }
+    throw new Error(msg);
   }
   if (!response.ok) {
-    throw new Error(authErrorMessage(response.status));
+    const msg = authErrorMessage(response.status);
+    if (response.status === 401 || response.status === 403) {
+      activeAuthObserver?.onAuthFailure?.(msg, response.status, config);
+      throw new SharePointAuthError(msg, response.status);
+    }
+    throw new Error(msg);
+  }
+  if (config.authMode === 'cookie') {
+    const setCookies =
+      typeof response.headers.getSetCookie === 'function'
+        ? response.headers.getSetCookie()
+        : response.headers.get('set-cookie')
+          ? [response.headers.get('set-cookie')!]
+          : [];
+    if (setCookies.length) {
+      activeAuthObserver?.onSetCookies?.(setCookies, config);
+    }
   }
   return response;
 }
@@ -179,6 +494,7 @@ export async function testSharePointConnection(
   config: SharePointAuthConfig,
 ): Promise<{
   ok: boolean;
+  auth_failed?: boolean;
   site_title?: string;
   user_title?: string;
   user_email?: string;
@@ -224,6 +540,7 @@ export async function testSharePointConnection(
   } catch (error) {
     return {
       ok: false,
+      auth_failed: error instanceof SharePointAuthError,
       message: error instanceof Error ? error.message : 'SharePoint 连接测试失败',
     };
   }

@@ -7,7 +7,7 @@
 - **业务脉搏看板（Tag Pulse，默认首页）**：按业务 Tag 聚合今日/近 N 天新建与编辑活跃度、活跃成员、🔥 48 小时高频热点文件、⚠️ 静默目录风险告警，以及实时系统性能指标（P50/P95 查询延迟、内存 RSS、节点总数、SSE 连接数）。
 - **团队投入热力矩阵（人 × Tag）**：支持 7 / 30 / 90 天窗口，点击任意格子下钻该成员在对应 Tag 下的完整变更文件。
 - **按需内容 Diff + 3 点结构化摘要（阅后即焚）**：针对 `< 20 MB` 文档（`.md/.txt/.yaml/.json/.csv/.docx/.xlsx/.pptx/.pdf`），按需读取抽取纯文本并算红绿 Diff，生成「核心改动 / 关键决策与风险信号 / 影响关联」摘要（支持 OpenAI 兼容 LLM 或本地规则引擎），读取完毕若原文件为仅云端（`dataless`），立即在 macOS 下调用 `evictUbiquitousItem` 释放本地副本。
-- **一键周报 / 晨会简报（Tag Digest）**：按所选 Tag 与时间窗生成结构化 Markdown 简报，支持复制、下载 `.md`，或推送至飞书 / Teams / Generic Webhook。
+- **一键周报 / 晨会简报（Tag Digest）**：按所选 Tag 与时间窗生成结构化 Markdown 简报，支持复制、下载 `.md`，或推送至 Teams / Generic Webhook。
 - **云盘目录树（只读多级分栏，二级入口）**：仿 macOS Miller Columns 横向多级分栏、15 万节点毫秒级检索、关注与 Tag/备注/静默阈值配置、只读元数据检查器（绝不自动下载/打开云端文件），支持实时 SSE 目录树增删改移动热更新。
 - **LIVE 实时更新流**：初始 100 条、下滑过半自动续载 100 条无限滚动，支持更新人/操作行为/Tag/仅已关注多维过滤，及右上角关注更新实时浮层通知。
 - **跨平台多云数据源配置**：内置本机 OneDrive 自动探测（`Business*` / `Personal`），可在页面自由配置 `macos-onedrive-dbfs`、`sync-engine-only`（跨平台）、`generic-filesystem`（Windows / Google Drive / Dropbox / iCloud / 本地目录）数据源并一键重建目录快照。

@@ -1,5 +1,6 @@
 import { api } from '@/api/client';
 import type {
+  SharePointAuthStatus,
   SseEventEnrichedPayload,
   SseUpdatePayload,
   WatcherStatus,
@@ -10,10 +11,12 @@ import {
   setConnected,
   setWatcher,
   setUnread,
+  setSharePointStatus,
   notify,
   enrichAlertEvent,
   setPerf,
   fetchAlerts,
+  toast,
 } from './appSlice';
 import { fetchWatchlist } from './watchlistSlice';
 import { fetchSettings } from './settingsSlice';
@@ -119,6 +122,19 @@ export function connect() {
   listen('teams_updated', () => {
     d(fetchTeamsMeetings());
     analytics();
+  });
+  listen<SharePointAuthStatus>('sharepoint_auth_changed', (p) => {
+    const prev = store.getState().app.sharepointStatus;
+    d(setSharePointStatus(p));
+    if (prev?.state !== p.state && (p.state === 'expired' || p.state === 'expiring_soon')) {
+      d(
+        toast(
+          p.state === 'expired'
+            ? 'SharePoint 登录态已过期，请前往「数据源与配置」更新 Cookie'
+            : `SharePoint 登录态预警：${p.message}`,
+        ),
+      );
+    }
   });
   listen('snapshot_rebuilt', () => {
     pendingTree = undefined;

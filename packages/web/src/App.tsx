@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Grid2X2,
   Zap,
   NotebookText,
@@ -13,13 +14,16 @@ import {
   RadioTower,
   Database,
   Video,
+  X,
 } from 'lucide-react';
 import type { TeamsMeetingRecord } from '@watchtower/shared';
 import { api } from './api/client';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 import { connect } from './store/live';
 import {
+  dismissSharePointBanner,
   openDiff,
+  openSettings,
   openWatch,
   setActiveView,
   setSearchOpen,
@@ -35,7 +39,7 @@ import { setTagFilter } from './store/watchlistSlice';
 import { groupScopesByDrive } from './lib/drives';
 import { collectTagSuggestions, getTagDotColor } from './lib/tags';
 import { buildAppUrl, parseAppUrl } from './lib/urlState';
-import { cn, formatBytes, formatCount } from './lib/utils';
+import { cn, formatBytes, formatCount, formatTimeShort } from './lib/utils';
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
 import { Card } from './components/ui/card';
@@ -112,6 +116,8 @@ export function App() {
     sseConnected,
     perf,
     unreadWatched,
+    sharepointStatus,
+    spBannerDismissedKey,
     searchOpen,
     activeDiffItemId,
     activeDiffItemPath,
@@ -154,6 +160,14 @@ export function App() {
   const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
   const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
   const online = sseConnected && watcher?.online;
+  const spAlertState =
+    sharepointStatus?.state === 'expired' || sharepointStatus?.state === 'expiring_soon'
+      ? sharepointStatus.state
+      : null;
+  const spDismissKey = sharepointStatus
+    ? `${sharepointStatus.state}:${sharepointStatus.expires_at ?? 0}`
+    : '';
+  const showSpBanner = Boolean(spAlertState && spBannerDismissedKey !== spDismissKey);
   const [urlHydrated, setUrlHydrated] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [goPending, setGoPending] = useState(false);
@@ -523,6 +537,15 @@ export function App() {
                           {count}
                         </Badge>
                       )}
+                      {k === 'settings' && spAlertState && (
+                        <span
+                          className={cn(
+                            'size-2 shrink-0 rounded-full',
+                            spAlertState === 'expired' ? 'bg-red-500' : 'bg-amber-500',
+                          )}
+                          title={sharepointStatus?.message}
+                        />
+                      )}
                     </>
                   )}
                 </button>
@@ -609,6 +632,56 @@ export function App() {
           </Button>
           <Notifications />
         </header>
+        {showSpBanner && sharepointStatus && (
+          <div
+            role="alert"
+            className={cn(
+              'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs xl:px-5',
+              spAlertState === 'expired'
+                ? 'border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-300'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+            )}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span className="shrink-0 font-semibold">
+                {spAlertState === 'expired' ? 'SharePoint 登录态已过期' : 'SharePoint 登录态即将过期'}
+              </span>
+              <span className="min-w-0 truncate opacity-90">{sharepointStatus.message}</span>
+              {sharepointStatus.expires_at && (
+                <span className="hidden shrink-0 opacity-75 sm:inline">
+                  · 到期 {formatTimeShort(sharepointStatus.expires_at)}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={spAlertState === 'expired' ? 'destructive' : 'outline'}
+                onClick={() => {
+                  d(openDiff(null));
+                  d(openTeamsMeeting(null));
+                  d(openWatch(null));
+                  d(setSearchOpen(false));
+                  d(openSettings('sources'));
+                }}
+              >
+                前往更新 Cookie
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label="忽略 SharePoint 提醒"
+                className="size-6 opacity-70 hover:opacity-100"
+                onClick={() => d(dismissSharePointBanner())}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
         <div
           id="main-content"
           tabIndex={-1}

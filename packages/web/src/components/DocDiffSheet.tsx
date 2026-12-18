@@ -237,6 +237,7 @@ function Content({
         leftVersionLabel: undefined as string | undefined,
         rightVersionLabel: undefined as string | undefined,
         sheetDiffs: undefined,
+        structuralChanges: undefined,
         analyzedAt: previewResult.previewed_at,
         previousAnalyzedAt: previewResult.previous_analyzed_at,
       }
@@ -254,6 +255,7 @@ function Content({
           leftVersionLabel: diffResult.left_version_label,
           rightVersionLabel: diffResult.right_version_label,
           sheetDiffs: diffResult.sheet_diffs,
+          structuralChanges: diffResult.structural_changes,
           analyzedAt: diffResult.analyzed_at,
           previousAnalyzedAt: diffResult.previous_analyzed_at,
         }
@@ -271,6 +273,7 @@ function Content({
             leftVersionLabel: undefined as string | undefined,
             rightVersionLabel: undefined as string | undefined,
             sheetDiffs: undefined,
+            structuralChanges: undefined,
             analyzedAt: previewResult.previewed_at,
             previousAnalyzedAt: null,
           }
@@ -341,6 +344,14 @@ function Content({
                 {activeDiff.leftVersionLabel} → {activeDiff.rightVersionLabel}
               </Badge>
             )}
+            {activeDiff &&
+              activeDiff.addedLines === 0 &&
+              activeDiff.removedLines === 0 &&
+              (activeDiff.structuralChanges?.length ?? 0) > 0 && (
+                <Badge variant="purple" className="h-5 px-2 text-[11px] whitespace-nowrap">
+                  {activeDiff.structuralChanges!.length} 项非文本变更
+                </Badge>
+              )}
             {activeDiff && (activeDiff.addedLines > 0 || activeDiff.removedLines > 0) && (
               <span className="flex items-center gap-1 font-mono text-xs tabular-nums whitespace-nowrap">
                 <span className="text-emerald-600 dark:text-emerald-400">
@@ -526,6 +537,7 @@ function Content({
                     rightMeta={activeDiff.rightMeta}
                     leftVersionLabel={activeDiff.leftVersionLabel}
                     rightVersionLabel={activeDiff.rightVersionLabel}
+                    structuralChanges={activeDiff.structuralChanges}
                     analyzedAt={activeDiff.analyzedAt}
                     previousAnalyzedAt={activeDiff.previousAnalyzedAt}
                     onConfigureSharePoint={meta?.sharepoint_ready ? undefined : goConfigureSharePoint}

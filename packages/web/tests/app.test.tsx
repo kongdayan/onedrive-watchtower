@@ -500,6 +500,34 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(store.getState().app.activeView).toBe('finder');
     expect(store.getState().finder.activeTag).toBe('设计');
     expect(window.location.search).toContain('tag=' + encodeURIComponent('设计'));
+
+    // SharePoint auth expiry SSE triggers top alert bar + bell popover card -> 1-click to /settings/sources
+    await act(async () => {
+      stream.dispatchEvent(
+        new MessageEvent('sharepoint_auth_changed', {
+          data: JSON.stringify({
+            state: 'expired',
+            auth_mode: 'cookie',
+            expires_at: 1797600000,
+            expires_source: 'fedauth_xml',
+            remaining_sec: 0,
+            last_checked_at: 1797600100,
+            last_renewed_at: null,
+            message: 'SharePoint 登录态已过期，请重新复制 Cookie',
+          }),
+        }),
+      );
+    });
+    const spAlert = el.querySelector('[role="alert"]');
+    expect(spAlert?.textContent).toContain('SharePoint 登录态已过期');
+    // Check bell notification center also surfaces SharePoint alert card
+    await click('header button[aria-label="通知"]');
+    expect(document.body.textContent).toContain('立即更新 Cookie');
+    await click('[role="alert"] button', '前往更新 Cookie');
+    expect(store.getState().app.activeView).toBe('settings');
+    expect(store.getState().app.settingsSection).toBe('sources');
+    expect(window.location.pathname).toBe('/settings/sources');
+    expect(el.textContent).toContain('立即巡检');
   } finally {
     await act(async () => root.unmount());
     el.remove();
@@ -572,6 +600,49 @@ it('observes the fiftieth row from the end and appends the next hundred without 
     await act(async () => root.unmount());
     el.remove();
     rect.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('renders PPTX non-text structural changes banner in SplitDiffViewer', async () => {
+  const { SplitDiffViewer } = await import('@/components/SplitDiffViewer');
+  const el = document.createElement('div');
+  document.body.append(el);
+  const root = createRoot(el);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    await act(async () =>
+      root.render(
+        <SplitDiffViewer
+          fileName="org.pptx"
+          splitRows={[
+            {
+              type: 'context',
+              old_line: 1,
+              new_line: 1,
+              old_text: 'Same Title',
+              new_text: 'Same Title',
+            },
+          ]}
+          addedLines={0}
+          removedLines={0}
+          hasPreviousSnapshot={true}
+          structuralChanges={[
+            {
+              category: 'label',
+              label: '密级标签变更',
+              detail: 'Microsoft Purview 密级标签已更新（启用 / 重新打标）',
+            },
+          ]}
+        />,
+      ),
+    );
+    expect(el.textContent).toContain('检测到 1 项非文本 / 结构变更');
+    expect(el.textContent).toContain('密级标签变更');
+    expect(el.textContent).toContain('Microsoft Purview');
+  } finally {
+    await act(async () => root.unmount());
+    el.remove();
     vi.unstubAllGlobals();
   }
 });

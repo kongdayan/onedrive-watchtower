@@ -299,7 +299,7 @@ export function TagDigestView() {
                     }
                   >
                     <Send />
-                    推送到 Webhook（{settings?.webhook.provider === 'feishu' ? '飞书' : settings?.webhook.provider === 'teams' ? 'Teams' : 'Webhook'}）
+                    推送到 Webhook（{settings?.webhook.provider === 'teams' ? 'Teams' : 'Webhook'}）
                   </Button>
                 ) : (
                   <Button

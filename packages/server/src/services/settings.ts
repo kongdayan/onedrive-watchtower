@@ -62,11 +62,14 @@ type SettingsPatch = Partial<
   automation?: Partial<AutomationConfig>;
 };
 function merge(current: AppSettings, patch: SettingsPatch): AppSettings {
+  const mergedWebhook = { ...current.webhook, ...patch.webhook };
+  const webhookProvider: AppSettings['webhook']['provider'] =
+    mergedWebhook.provider === 'teams' ? 'teams' : 'generic';
   return {
     ...current,
     ...patch,
     llm: { ...current.llm, ...patch.llm },
-    webhook: { ...current.webhook, ...patch.webhook },
+    webhook: { ...mergedWebhook, provider: webhookProvider },
     sharepoint: {
       enabled: false,
       authMode: 'cookie',

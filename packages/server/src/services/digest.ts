@@ -247,14 +247,6 @@ export function generateTagDigest(
 
 function payload(provider: WebhookConfig['provider'], title: string, markdown: string) {
   switch (provider) {
-    case 'feishu':
-      return {
-        msg_type: 'interactive',
-        card: {
-          header: { title: { tag: 'plain_text', content: title } },
-          elements: [{ tag: 'markdown', content: markdown }],
-        },
-      };
     case 'teams':
       return {
         type: 'message',
@@ -298,11 +290,6 @@ export async function sendDigestWebhook(
     });
     const status = response.status;
     if (!response.ok) return { ok: false, status, message: `Webhook 请求失败（HTTP ${status}）` };
-    if (webhook.provider === 'feishu') {
-      const result = (await response.json()) as { code?: number; StatusCode?: number };
-      if ((result.code ?? result.StatusCode) !== 0)
-        return { ok: false, status, message: '飞书未接受简报' };
-    }
     return { ok: true, status, message: '简报已发送' };
   } catch {
     return { ok: false, message: 'Webhook 请求失败，请检查地址、网络或服务响应' };

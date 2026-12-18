@@ -185,8 +185,8 @@ describe('AutoIntelligenceService, background pre-diff, and scheduled digest pus
         ],
         webhook: {
           enabled: true,
-          provider: 'feishu',
-          url: 'https://open.feishu.cn/open-apis/bot/v2/hook/test-hook',
+          provider: 'teams',
+          url: 'https://example.invalid/webhook/teams-test',
         },
         automation: {
           autoPreDiffEnabled: true,

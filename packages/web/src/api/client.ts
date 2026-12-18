@@ -20,6 +20,7 @@ import type {
   ScopeSummary,
   SearchResponse,
   SharePointAuthConfig,
+  SharePointAuthStatus,
   TagPulseResponse,
   TeamMatrixResponse,
   TeamsMeetingRecord,
@@ -189,11 +190,14 @@ export const api = {
   testSharePoint: (body: { siteUrl?: string; sharepoint?: Partial<SharePointAuthConfig> }) =>
     request<{
       ok: boolean;
+      auth_failed?: boolean;
       site_title?: string;
       user_title?: string;
       user_email?: string;
       message: string;
     }>('settings/sharepoint/test', 'POST', body),
+  sharepointStatus: () => request<SharePointAuthStatus>('settings/sharepoint/status'),
+  checkSharePoint: () => request<SharePointAuthStatus>('settings/sharepoint/check', 'POST', {}),
   testLlm: (body: { llm?: Partial<LlmConfig> }) =>
     request<{ ok: boolean; message: string; latency_ms?: number }>('settings/llm/test', 'POST', body),
   testWebhook: (body: { webhook?: Partial<WebhookConfig> }) =>

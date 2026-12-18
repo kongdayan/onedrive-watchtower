@@ -161,7 +161,7 @@ export async function runScheduledDigestNow(
   if (!currentSettings.webhook.enabled || !currentSettings.webhook.url.trim()) {
     return {
       ok: false,
-      message: '请先在配置页启用并填写 Webhook 推送地址（飞书 / Teams / 通用）',
+      message: '请先在配置页启用并填写 Webhook 推送地址（Teams / 通用 Webhook）',
     };
   }
 

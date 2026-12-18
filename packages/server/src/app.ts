@@ -8,6 +8,7 @@ import { ensureMetaSchema, initStateDb, resolveDataDir, withMetaDb, withStateDb 
 import { getScopesAndMeta } from './db/queries.js';
 import { registerApiRoutes } from './routes/api.js';
 import { AutoIntelligenceService } from './services/automation.js';
+import { SharePointAuthMonitor } from './services/sharepoint-monitor.js';
 import { SseHub } from './services/sse-hub.js';
 import { LiveWatcherService } from './services/watcher.js';
 
@@ -27,6 +28,7 @@ export interface WatchtowerApp {
   hub: SseHub;
   watcher?: LiveWatcherService;
   autoIntel: AutoIntelligenceService;
+  spMonitor: SharePointAuthMonitor;
   dataDir: string;
   metaDbPath: string;
   stateDbPath: string;
@@ -58,9 +60,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
   hub.setIndexedNodes(initialNodes);
 
   const autoIntel = new AutoIntelligenceService(stateDbPath, metaDbPath, hub);
+  const spMonitor = new SharePointAuthMonitor(stateDbPath, metaDbPath, hub);
   const watcher =
     options.enableWatcher !== false
-      ? new LiveWatcherService(stateDbPath, metaDbPath, hub, autoIntel)
+      ? new LiveWatcherService(stateDbPath, metaDbPath, hub, autoIntel, spMonitor)
       : undefined;
 
   const app = Fastify({ logger: options.logger ?? false });
@@ -81,7 +84,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     done();
   });
 
-  registerApiRoutes(app, { stateDbPath, metaDbPath, hub, watcher, autoIntel });
+  registerApiRoutes(app, { stateDbPath, metaDbPath, hub, watcher, autoIntel, spMonitor });
 
   const resolvedStaticDir =
     options.staticDir === null
@@ -120,6 +123,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     hub,
     watcher,
     autoIntel,
+    spMonitor,
     dataDir,
     metaDbPath,
     stateDbPath,
@@ -129,6 +133,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Watchto
     async close() {
       watcher?.stop();
       autoIntel.stop();
+      spMonitor.stop();
       await app.close();
     },
   };

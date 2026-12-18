@@ -49,7 +49,13 @@ import {
   rebuildSourceSnapshot,
 } from '@/store/settingsSlice';
 import { scanTeamsMeetings } from '@/store/teamsSlice';
-import { fetchRoots, setSettingsSection, toast, type SettingsSection } from '@/store/appSlice';
+import {
+  fetchRoots,
+  setSettingsSection,
+  setSharePointStatus,
+  toast,
+  type SettingsSection,
+} from '@/store/appSlice';
 import { resetFinder } from '@/store/finderSlice';
 import { Choice, Empty, Segments, TestPush } from '@/components/Common';
 import { PathPickerDialog } from '@/components/PathPickerDialog';
@@ -753,15 +759,15 @@ export function SettingsView() {
     result,
     sourceResults,
   } = useAppSelector((s) => s.settings);
-  const { scopes, perf, watcher, sseConnected, sourceStatuses, settingsSection } = useAppSelector(
-    (s) => s.app,
-  );
+  const { scopes, perf, watcher, sseConnected, sourceStatuses, sharepointStatus, settingsSection } =
+    useAppSelector((s) => s.app);
   const { data: teamsData, scanning: teamsScanning } = useAppSelector((s) => s.teams);
   const watches = useAppSelector((s) => s.watchlist.items);
   const teamsItems = useAppSelector((s) => s.teams.data?.items ?? EMPTY_MEETINGS);
   const [draft, set] = useState<AppSettings>();
   const [expandedSourceIds, setExpandedSourceIds] = useState<Record<string, boolean>>({});
   const [spTesting, setSpTesting] = useState(false);
+  const [spChecking, setSpChecking] = useState(false);
   const [spTestResult, setSpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [showSpCred, setShowSpCred] = useState(false);
   const [llmTesting, setLlmTesting] = useState(false);
@@ -838,10 +844,37 @@ export function SettingsView() {
         sharepoint,
       });
       setSpTestResult({ ok: res.ok, message: res.message });
+      void api
+        .sharepointStatus()
+        .then((st) => d(setSharePointStatus(st)))
+        .catch(() => undefined);
     } catch (e) {
       setSpTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) });
     } finally {
       setSpTesting(false);
+    }
+  }
+
+  async function checkSharePointNow() {
+    if (draft) {
+      const ok = await handleSave(config);
+      if (!ok) return;
+    }
+    setSpChecking(true);
+    setSpTestResult(null);
+    try {
+      const st = await api.checkSharePoint();
+      d(setSharePointStatus(st));
+      setSpTestResult({
+        ok: st.state === 'valid' || st.state === 'expiring_soon',
+        message: st.message,
+      });
+      d(toast(st.message));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setSpTestResult({ ok: false, message: msg });
+    } finally {
+      setSpChecking(false);
     }
   }
 
@@ -1001,6 +1034,38 @@ export function SettingsView() {
   const anySourceSyncing = rebuildingSourceIds.length > 0;
   const enabledDrivesCount = driveSources.filter((s) => s.enabled).length;
   const spReady = Boolean(sharepoint.enabled && sharepoint.credential.trim());
+  const spAlertState =
+    sharepointStatus?.state === 'expired' || sharepointStatus?.state === 'expiring_soon'
+      ? sharepointStatus.state
+      : null;
+  const spBadgeVariant: 'success' | 'warning' | 'destructive' | 'secondary' =
+    sharepointStatus?.state === 'valid'
+      ? 'success'
+      : sharepointStatus?.state === 'expiring_soon'
+        ? 'warning'
+        : sharepointStatus?.state === 'expired' || sharepointStatus?.state === 'error'
+          ? 'destructive'
+          : spReady
+            ? 'success'
+            : 'secondary';
+  const spBadgeLabel =
+    sharepointStatus && sharepointStatus.state !== 'disabled' && sharepointStatus.state !== 'unconfigured'
+      ? sharepointStatus.state === 'expired'
+        ? '已过期'
+        : sharepointStatus.state === 'error'
+          ? '巡检异常'
+          : sharepointStatus.message
+      : spReady
+        ? '已启用'
+        : '未配置';
+  const spExpirySourceLabel =
+    sharepointStatus?.expires_source === 'fedauth_xml'
+      ? 'FedAuth 内嵌时间戳'
+      : sharepointStatus?.expires_source === 'cookie_json'
+        ? 'Cookie JSON'
+        : sharepointStatus?.expires_source === 'jwt_exp'
+          ? 'JWT exp'
+          : '';
   const webhookReady = Boolean(webhook.enabled && webhook.url.trim());
   const llmReady = Boolean(llm.enabled && llm.baseUrl.trim() && llm.model.trim());
 
@@ -1062,6 +1127,15 @@ export function SettingsView() {
                 >
                   <Icon className={cn('size-3.5', active && 'text-blue-500')} />
                   <span>{tab.label}</span>
+                  {tab.id === 'sources' && spAlertState && (
+                    <span
+                      className={cn(
+                        'size-1.5 rounded-full',
+                        spAlertState === 'expired' ? 'bg-red-500' : 'bg-amber-500',
+                      )}
+                      title={sharepointStatus?.message}
+                    />
+                  )}
                   {tab.meta && (
                     <span className="rounded-full bg-muted px-1.5 py-px text-[10px] font-normal text-muted-foreground">
                       {tab.meta}
@@ -1239,16 +1313,30 @@ export function SettingsView() {
                 <SectionHeader
                   icon={<Cloud className="size-3.5 text-sky-500" />}
                   title="SharePoint 云端历史版本"
-                  description="用于零本地下载对比云端历史版本 v(N-1) vs v(N)，凭证仅存本地且只发往 *.sharepoint.com。"
+                  description="用于零本地下载对比云端历史版本 v(N-1) vs v(N)，后台每 30 分钟自动巡检并支持滑窗 Cookie 自动续期。"
+                  actions={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={spChecking || !spReady}
+                      onClick={() => void checkSharePointNow()}
+                    >
+                      {spChecking ? (
+                        <LoaderCircle className="size-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="size-3" />
+                      )}
+                      立即巡检
+                    </Button>
+                  }
                 />
                 <div className="divide-y rounded-lg border bg-card shadow-xs">
                   <SettingRow
                     title={
                       <>
                         <span>启用 SharePoint 云端版本对比</span>
-                        <Badge variant={spReady ? 'success' : 'secondary'}>
-                          {spReady ? '已启用' : '未配置'}
-                        </Badge>
+                        <Badge variant={spBadgeVariant}>{spBadgeLabel}</Badge>
                       </>
                     }
                     description="支持任意历史文档直接拉取云端版本进行红绿左右对比，无需提前缓存到本地。"
@@ -1262,6 +1350,53 @@ export function SettingsView() {
                       />
                     }
                   />
+                  {sharepointStatus && sharepoint.enabled && (
+                    <div
+                      className={cn(
+                        'flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs',
+                        sharepointStatus.state === 'expired'
+                          ? 'bg-red-500/[0.06] text-red-700 dark:text-red-300'
+                          : sharepointStatus.state === 'expiring_soon'
+                            ? 'bg-amber-500/[0.07] text-amber-800 dark:text-amber-300'
+                            : 'bg-muted/25 text-muted-foreground',
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                          {sharepointStatus.state === 'expired' || sharepointStatus.state === 'error' ? (
+                            <AlertCircle className="size-3.5 text-red-500" />
+                          ) : sharepointStatus.state === 'expiring_soon' ? (
+                            <Clock className="size-3.5 text-amber-500" />
+                          ) : (
+                            <CheckCircle2 className="size-3.5 text-emerald-500" />
+                          )}
+                          {sharepointStatus.message}
+                        </span>
+                        {sharepointStatus.expires_at && (
+                          <span>
+                            预计到期：{formatTimeShort(sharepointStatus.expires_at)}
+                            {spExpirySourceLabel ? `（${spExpirySourceLabel}）` : ''}
+                          </span>
+                        )}
+                        {sharepointStatus.user_title && (
+                          <span>账号：{sharepointStatus.user_title}</span>
+                        )}
+                        {sharepointStatus.site_title && (
+                          <span>站点：{sharepointStatus.site_title}</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] opacity-85">
+                        {sharepointStatus.last_checked_at && (
+                          <span>最近巡检：{formatTimeShort(sharepointStatus.last_checked_at)}</span>
+                        )}
+                        {sharepointStatus.last_renewed_at && (
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            自动续期：{formatTimeShort(sharepointStatus.last_renewed_at)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <SettingRow
                     title="鉴权方式"
                     control={
@@ -1557,7 +1692,7 @@ export function SettingsView() {
                     description={
                       automation.instantWebhookAlert && !webhookReady
                         ? '需在下方启用并配置 Webhook URL 后生效。'
-                        : '每当关注目录核心文档产出新结论，立即向飞书 / Teams 推一张单条变动卡片。'
+                        : '每当关注目录核心文档产出新结论，立即向 Teams / 通用 Webhook 推一张单条变动卡片。'
                     }
                     control={
                       <Switch
@@ -1699,7 +1834,7 @@ export function SettingsView() {
                 <SectionHeader
                   icon={<Send className="size-3.5 text-blue-500" />}
                   title="简报推送 Webhook"
-                  description="支持飞书自定义机器人、Microsoft Teams Incoming Webhook 或通用 JSON Webhook。"
+                  description="支持 Microsoft Teams Incoming Webhook / Power Automate 或通用 JSON Webhook。"
                 />
                 <div className="divide-y rounded-lg border bg-card shadow-xs">
                   <SettingRow
@@ -1728,8 +1863,7 @@ export function SettingsView() {
                           width="w-40"
                           value={webhook.provider}
                           options={[
-                            ['feishu', '飞书'],
-                            ['teams', 'Teams'],
+                            ['teams', 'Microsoft Teams'],
                             ['generic', '通用 Webhook'],
                           ]}
                           onChange={(v) =>
@@ -1757,7 +1891,7 @@ export function SettingsView() {
                     <Field
                       label="Webhook URL"
                       secret
-                      placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                      placeholder="https://prod-xx.southeastasia.logic.azure.com/workflows/..."
                       value={webhook.url}
                       required={webhook.enabled}
                       onChange={(url) => patch({ webhook: { ...webhook, url } })}

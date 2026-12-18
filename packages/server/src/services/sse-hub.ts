@@ -2,6 +2,7 @@ import type { ServerResponse } from 'node:http';
 import type {
   PerfMetrics,
   ScopeSummary,
+  SharePointAuthStatus,
   SseEventEnrichedPayload,
   SseUpdatePayload,
   WatcherStatus,
@@ -28,6 +29,7 @@ interface Events {
   unread_changed: { unread_watched: number };
   snapshot_rebuilt: { total_nodes: number; duration_ms: number; scopes: ScopeSummary[] };
   teams_updated: { total: number; last_scanned_at: number | null };
+  sharepoint_auth_changed: SharePointAuthStatus;
 }
 export class SseHub {
   private clients = new Set<ServerResponse>();

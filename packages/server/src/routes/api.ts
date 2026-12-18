@@ -58,6 +58,11 @@ import {
   testSharePointConnection,
 } from '../services/sharepoint.js';
 import {
+  computeSharePointAuthStatus,
+  loadSharePointAuthState,
+  type SharePointAuthMonitor,
+} from '../services/sharepoint-monitor.js';
+import {
   rebuildSingleSourceSnapshot,
   rebuildSnapshotFromSettings,
 } from '../services/snapshot.js';
@@ -81,6 +86,7 @@ export interface ApiContext {
   hub: SseHub;
   watcher?: LiveWatcherService;
   autoIntel?: AutoIntelligenceService;
+  spMonitor?: SharePointAuthMonitor;
 }
 
 function intParam(raw: unknown, fallback: number, min: number, max: number): number {
@@ -166,12 +172,15 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
 
   app.get('/api/roots', () => {
     const watcher = hub.getWatcherStatus();
-    const { data, source_statuses } = withMetaDb(metaDbPath, (metaDb) =>
+    const { data, source_statuses, sharepoint_status } = withMetaDb(metaDbPath, (metaDb) =>
       withStateDb(
         stateDbPath,
         (stateDb) => ({
           data: getScopesAndMeta(metaDb, stateDb),
           source_statuses: getDriveSourceStatuses(metaDb, stateDb, watcher),
+          sharepoint_status: ctx.spMonitor
+            ? ctx.spMonitor.getStatus(stateDb)
+            : computeSharePointAuthStatus(loadSettings(stateDb), loadSharePointAuthState(stateDb)),
         }),
         true,
       ),
@@ -183,6 +192,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
       watcher,
       perf: getPerfWithStorage(Number.isFinite(totalNodes) ? totalNodes : undefined),
       source_statuses,
+      sharepoint_status,
     };
   });
 
@@ -947,6 +957,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (ctx.watcher && (patch.driveSources !== undefined || patch.teams !== undefined)) {
       await ctx.watcher.restart(updated);
     }
+    if (patch.sharepoint !== undefined) {
+      ctx.spMonitor?.onSettingsUpdated(updated);
+    }
     return updated;
   });
 
@@ -1005,9 +1018,32 @@ export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext) {
           .code(400)
           .send({ ok: false, message: '未检测到 SharePoint 站点地址，请先构建 OneDrive 目录快照' });
       }
-      return testSharePointConnection(siteUrl, sp);
+      const result = await testSharePointConnection(siteUrl, sp);
+      ctx.spMonitor?.recordProbeResult(sp, result);
+      return result;
     },
   );
+
+  app.get('/api/settings/sharepoint/status', () =>
+    ctx.spMonitor
+      ? ctx.spMonitor.getStatus()
+      : withStateDb(
+          stateDbPath,
+          (db) => computeSharePointAuthStatus(loadSettings(db), loadSharePointAuthState(db)),
+          true,
+        ),
+  );
+
+  app.post('/api/settings/sharepoint/check', async () => {
+    if (ctx.spMonitor) {
+      return ctx.spMonitor.checkNow({ notifyWebhook: false });
+    }
+    return withStateDb(
+      stateDbPath,
+      (db) => computeSharePointAuthStatus(loadSettings(db), loadSharePointAuthState(db)),
+      true,
+    );
+  });
 
   app.post<{ Body?: { llm?: Partial<LlmConfig> } }>('/api/settings/llm/test', async (req) => {
     const saved = withStateDb(stateDbPath, loadSettings, true);

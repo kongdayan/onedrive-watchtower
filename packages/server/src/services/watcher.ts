@@ -8,6 +8,7 @@ import { pruneStateDb, withMetaDb, withStateDb } from '../db/database.js';
 import { getScopesAndMeta, lineage } from '../db/queries.js';
 import { loadSettings } from './settings.js';
 import type { AutoIntelligenceService } from './automation.js';
+import type { SharePointAuthMonitor } from './sharepoint-monitor.js';
 import type { SseHub } from './sse-hub.js';
 import { discoverLocalTeamsIndexedDbPath } from './teams-idb.js';
 import { scanAndStoreTeamsMeetings } from './teams-meetings.js';
@@ -98,6 +99,7 @@ export class LiveWatcherService {
     private readonly metaDbPath: string,
     private readonly hub: SseHub,
     private readonly autoIntel?: AutoIntelligenceService,
+    private readonly spMonitor?: SharePointAuthMonitor,
   ) {
     this.cursorFile = path.join(path.dirname(stateDbPath), '.watcher_cursor.json');
   }
@@ -154,6 +156,7 @@ export class LiveWatcherService {
     }
     this.startTeamsWatch(settings, generation);
     this.autoIntel?.startScheduler();
+    this.spMonitor?.start();
     this.pruneTimer = setInterval(
       () => {
         if (generation !== this.generation) return;
@@ -177,6 +180,7 @@ export class LiveWatcherService {
     if (this.pruneTimer) clearInterval(this.pruneTimer);
     this.pruneTimer = undefined;
     this.autoIntel?.stop();
+    this.spMonitor?.stop();
     this.hub.updateWatcherStatus({
       connected: false,
       online: false,

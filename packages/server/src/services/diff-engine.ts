@@ -11,12 +11,18 @@ import type {
   DiffStructuredSummary,
   DocDiffResult,
   DocPreviewResult,
+  DocStructuralChange,
   LlmConfig,
   PreviewSheet,
   SheetDiff,
   SplitDiffRow,
   TreeItem,
 } from '@watchtower/shared';
+import {
+  diffPptxStructures,
+  extractPptxDeep,
+  type PptxStructureSnapshot,
+} from './pptx-diff.js';
 import { downloadSharePointVersionBuffer, listSharePointVersions } from './sharepoint.js';
 import {
   computeSheetDiffs,
@@ -309,7 +315,11 @@ async function resolveWorkbookSheets(
 async function officeContent(
   ext: string,
   buffer: Buffer,
-): Promise<{ text: string; parsedSheets?: ParsedSheet[] }> {
+): Promise<{
+  text: string;
+  parsedSheets?: ParsedSheet[];
+  pptxStructure?: PptxStructureSnapshot;
+}> {
   const zip = await JSZip.loadAsync(buffer);
   // Bound the inflated XML independently of the input file size.
   let remaining = 32 * 1024 ** 2;
@@ -341,17 +351,19 @@ async function officeContent(
     ).join('\n');
     return { text };
   }
-  const slides = ext === 'pptx';
-  const shared =
-    !slides && zip.file('xl/sharedStrings.xml')
-      ? Array.from(
-          (await xml('xl/sharedStrings.xml')).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),
-          (m) => runs(m[1] ?? ''),
-        )
-      : [];
-  const sheetNames = slides ? new Map<string, string>() : await resolveWorkbookSheets(zip, xml);
-  const dateStyles = slides ? new Set<number>() : await resolveDateStyleIndices(zip, xml);
-  const pattern = slides ? /^ppt\/slides\/slide(\d+)\.xml$/ : /^xl\/worksheets\/sheet(\d+)\.xml$/;
+  if (ext === 'pptx') {
+    const deep = await extractPptxDeep(zip, xml, TEXT_LIMIT);
+    return { text: deep.text, pptxStructure: deep.structure };
+  }
+  const shared = zip.file('xl/sharedStrings.xml')
+    ? Array.from(
+        (await xml('xl/sharedStrings.xml')).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),
+        (m) => runs(m[1] ?? ''),
+      )
+    : [];
+  const sheetNames = await resolveWorkbookSheets(zip, xml);
+  const dateStyles = await resolveDateStyleIndices(zip, xml);
+  const pattern = /^xl\/worksheets\/sheet(\d+)\.xml$/;
   const parts = zip
     .file(pattern)
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -360,20 +372,13 @@ async function officeContent(
   for (const part of parts) {
     const data = await xml(part.name);
     const num = pattern.exec(part.name)?.[1] ?? '';
-    if (slides) {
-      const content = Array.from(data.matchAll(/<a:t\b[^>]*>([^<]*)<\/a:t>/g), (m) =>
-        decodeXml(m[1] ?? ''),
-      ).join('\n');
-      result += `--- Slide ${num} ---\n${content}\n`;
-    } else {
-      const named = sheetNames.get(part.name);
-      const sheetName = named ?? `Sheet ${num}`;
-      const headerLabel = named ? `Sheet: ${named}` : `Sheet ${num}`;
-      const parsed = worksheetData(data, shared, dateStyles);
-      result += `--- ${headerLabel} ---\n${parsed.text}\n`;
-      if (parsedSheets.length < MAX_PREVIEW_SHEETS) {
-        parsedSheets.push(makeParsedSheet(sheetName, parsed.rows, parsed.totalRows, parsed.truncated));
-      }
+    const named = sheetNames.get(part.name);
+    const sheetName = named ?? `Sheet ${num}`;
+    const headerLabel = named ? `Sheet: ${named}` : `Sheet ${num}`;
+    const parsed = worksheetData(data, shared, dateStyles);
+    result += `--- ${headerLabel} ---\n${parsed.text}\n`;
+    if (parsedSheets.length < MAX_PREVIEW_SHEETS) {
+      parsedSheets.push(makeParsedSheet(sheetName, parsed.rows, parsed.totalRows, parsed.truncated));
     }
     if (result.length >= TEXT_LIMIT) break;
   }
@@ -474,10 +479,19 @@ function pdfText(buffer: Buffer): string {
 export async function extractDocumentContent(
   ext: string,
   buffer: Buffer,
-): Promise<{ text: string; sheets?: PreviewSheet[]; parsedSheets?: ParsedSheet[] }> {
+): Promise<{
+  text: string;
+  sheets?: PreviewSheet[];
+  parsedSheets?: ParsedSheet[];
+  pptxStructure?: PptxStructureSnapshot;
+}> {
   ext = extension(ext);
   if (!SUPPORTED_DIFF_EXTENSIONS.has(ext)) throw new Error('暂不支持该文件格式');
-  const raw = ['docx', 'xlsx', 'xlsm', 'pptx'].includes(ext)
+  const raw: {
+    text: string;
+    parsedSheets?: ParsedSheet[];
+    pptxStructure?: PptxStructureSnapshot;
+  } = ['docx', 'xlsx', 'xlsm', 'pptx'].includes(ext)
     ? await officeContent(ext, buffer)
     : ext === 'pdf'
       ? { text: pdfText(buffer) }
@@ -495,6 +509,7 @@ export async function extractDocumentContent(
     text,
     ...(sheets ? { sheets } : {}),
     ...(parsedSheets ? { parsedSheets } : {}),
+    ...(raw.pptxStructure ? { pptxStructure: raw.pptxStructure } : {}),
   };
 }
 
@@ -694,6 +709,7 @@ interface SummaryInput {
   addedLines: number;
   removedLines: number;
   sheetDiffs?: SheetDiff[];
+  structuralChanges?: DocStructuralChange[];
   llmConfig: LlmConfig;
 }
 
@@ -755,6 +771,9 @@ function heuristic(input: SummaryInput): DiffStructuredSummary {
     oldText !== null && input.sheetDiffs?.length
       ? summarizeSheetDiffs(name, input.sheetDiffs)
       : null;
+  const structSummary = input.structuralChanges?.length
+    ? input.structuralChanges.map((c) => `${c.label}（${c.detail}）`).join('；')
+    : '';
   return {
     mode: 'heuristic',
     core_change:
@@ -762,8 +781,10 @@ function heuristic(input: SummaryInput): DiffStructuredSummary {
       (oldText === null
         ? `首次建立《${name}》快照${added ? `，主要内容「${added}」` : '，未提取到正文'}。`
         : !addedLines && !removedLines
-          ? `《${name}》正文无变化。`
-          : `《${name}》新增 ${addedLines} 行，删除 ${removedLines} 行。${highlights}`),
+          ? structSummary
+            ? `《${name}》正文无变化；检测到非文本变更：${structSummary}。`
+            : `《${name}》正文无变化。`
+          : `《${name}》新增 ${addedLines} 行，删除 ${removedLines} 行。${highlights}${structSummary ? ` 另检测到非文本变更：${structSummary}。` : ''}`),
     decisions_and_risks: risks.length
       ? [...new Set(risks)].slice(0, 3).join('；')
       : newText || removedLines
@@ -804,6 +825,9 @@ export async function generateStructuredSummary(
               first_snapshot: input.oldText === null,
               added: input.addedLines,
               removed: input.removedLines,
+              ...(input.structuralChanges?.length
+                ? { structural_changes: input.structuralChanges }
+                : {}),
               diff: input.diffLines
                 .map((l) => `${l.type}: ${l.text}`)
                 .join('\n')
@@ -1096,6 +1120,18 @@ export async function previewDocument({
   };
 }
 
+function hasSnapshotStructureColumn(stateDb: DatabaseSync): boolean {
+  try {
+    return Boolean(
+      stateDb
+        .prepare("SELECT 1 FROM pragma_table_info('doc_snapshots') WHERE name='structure_json'")
+        .get(),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function analyzeDocumentDiff({
   stateDb,
   item,
@@ -1117,9 +1153,16 @@ export async function analyzeDocumentDiff({
   });
   const extracted = await extractDocumentContent(item.ext, buffer);
   const newText = extracted.text;
+  const withStructure = hasSnapshotStructureColumn(stateDb);
   const previous = stateDb
-    .prepare('SELECT text_content, updated_at, modified_by FROM doc_snapshots WHERE item_id=?')
-    .get(item.id);
+    .prepare(
+      withStructure
+        ? 'SELECT text_content, updated_at, modified_by, structure_json FROM doc_snapshots WHERE item_id=?'
+        : 'SELECT text_content, updated_at, modified_by FROM doc_snapshots WHERE item_id=?',
+    )
+    .get(item.id) as
+    | { text_content?: string; updated_at?: number; modified_by?: string; structure_json?: string }
+    | undefined;
   const oldText = typeof previous?.text_content === 'string' ? previous.text_content : null;
   const previousAnalyzedAt = typeof previous?.updated_at === 'number' ? previous.updated_at : null;
   const previousModifiedBy =
@@ -1137,6 +1180,19 @@ export async function analyzeDocumentDiff({
           extracted.parsedSheets,
         )
       : undefined;
+  let structuralChanges: DocStructuralChange[] | undefined;
+  if (extracted.pptxStructure && previous?.structure_json) {
+    try {
+      const prevStruct = JSON.parse(previous.structure_json) as PptxStructureSnapshot;
+      const computed = diffPptxStructures(prevStruct, extracted.pptxStructure, {
+        addedLines: diff.added_lines,
+        removedLines: diff.removed_lines,
+      });
+      if (computed.length) structuralChanges = computed;
+    } catch {
+      /* Ignore corrupt cached structure JSON. */
+    }
+  }
   const summary = await generateStructuredSummary({
     name: item.name,
     path: item.path,
@@ -1147,6 +1203,7 @@ export async function analyzeDocumentDiff({
     addedLines: diff.added_lines,
     removedLines: diff.removed_lines,
     sheetDiffs,
+    structuralChanges,
     llmConfig: settings.llm,
   });
   const now = Math.floor(Date.now() / 1000);
@@ -1166,6 +1223,7 @@ export async function analyzeDocumentDiff({
     new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
     ...(extracted.sheets ? { sheets: extracted.sheets } : {}),
     ...(sheetDiffs ? { sheet_diffs: sheetDiffs } : {}),
+    ...(structuralChanges?.length ? { structural_changes: structuralChanges } : {}),
     excerpt: newText.slice(0, 1200),
     summary,
     was_cloud_only: wasCloudOnly,
@@ -1174,14 +1232,33 @@ export async function analyzeDocumentDiff({
   };
   stateDb.exec('SAVEPOINT document_diff');
   try {
-    stateDb
-      .prepare(
-        `INSERT INTO doc_snapshots(item_id,path,content_hash,text_content,updated_at,modified_by)
-      VALUES (?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET
-      path=excluded.path, content_hash=excluded.content_hash, text_content=excluded.text_content,
-      updated_at=excluded.updated_at, modified_by=excluded.modified_by`,
-      )
-      .run(item.id, item.path, item.content_hash, newText, now, item.modified_by);
+    if (withStructure) {
+      stateDb
+        .prepare(
+          `INSERT INTO doc_snapshots(item_id,path,content_hash,text_content,updated_at,modified_by,structure_json)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET
+        path=excluded.path, content_hash=excluded.content_hash, text_content=excluded.text_content,
+        updated_at=excluded.updated_at, modified_by=excluded.modified_by, structure_json=excluded.structure_json`,
+        )
+        .run(
+          item.id,
+          item.path,
+          item.content_hash,
+          newText,
+          now,
+          item.modified_by,
+          extracted.pptxStructure ? JSON.stringify(extracted.pptxStructure) : '',
+        );
+    } else {
+      stateDb
+        .prepare(
+          `INSERT INTO doc_snapshots(item_id,path,content_hash,text_content,updated_at,modified_by)
+        VALUES (?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET
+        path=excluded.path, content_hash=excluded.content_hash, text_content=excluded.text_content,
+        updated_at=excluded.updated_at, modified_by=excluded.modified_by`,
+        )
+        .run(item.id, item.path, item.content_hash, newText, now, item.modified_by);
+    }
     stateDb
       .prepare(
         `INSERT INTO doc_diff_cache(item_id,result_json,analyzed_at) VALUES (?,?,?)
@@ -1260,6 +1337,14 @@ export async function analyzeSharePointVersionDiff({
     baseExtracted && (baseExtracted.parsedSheets?.length || targetExtracted.parsedSheets?.length)
       ? computeSheetDiffs(baseExtracted.parsedSheets, targetExtracted.parsedSheets)
       : undefined;
+  const structuralChanges =
+    baseExtracted?.pptxStructure && targetExtracted.pptxStructure
+      ? diffPptxStructures(baseExtracted.pptxStructure, targetExtracted.pptxStructure, {
+          addedLines: diff.added_lines,
+          removedLines: diff.removed_lines,
+          buffersEqual: baseBuf ? baseBuf.equals(targetBuf) : undefined,
+        })
+      : undefined;
   const summary = await generateStructuredSummary({
     name: item.name,
     path: item.path,
@@ -1270,6 +1355,7 @@ export async function analyzeSharePointVersionDiff({
     addedLines: diff.added_lines,
     removedLines: diff.removed_lines,
     sheetDiffs,
+    structuralChanges,
     llmConfig: settings.llm,
   });
 
@@ -1294,6 +1380,7 @@ export async function analyzeSharePointVersionDiff({
     new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
     ...(targetExtracted.sheets ? { sheets: targetExtracted.sheets } : {}),
     ...(sheetDiffs ? { sheet_diffs: sheetDiffs } : {}),
+    ...(structuralChanges?.length ? { structural_changes: structuralChanges } : {}),
     excerpt: newText.slice(0, 1200),
     summary,
     was_cloud_only: false,
@@ -1408,6 +1495,14 @@ export async function compareTwoDocuments({
     baseExtracted.parsedSheets?.length || targetExtracted.parsedSheets?.length
       ? computeSheetDiffs(baseExtracted.parsedSheets, targetExtracted.parsedSheets)
       : undefined;
+  const structuralChanges =
+    baseExtracted.pptxStructure && targetExtracted.pptxStructure
+      ? diffPptxStructures(baseExtracted.pptxStructure, targetExtracted.pptxStructure, {
+          addedLines: diff.added_lines,
+          removedLines: diff.removed_lines,
+          buffersEqual: baseBuf.equals(targetBuf),
+        })
+      : undefined;
 
   const summary = await generateStructuredSummary({
     name: `${baseItem.name} → ${targetItem.name}`,
@@ -1419,6 +1514,7 @@ export async function compareTwoDocuments({
     addedLines: diff.added_lines,
     removedLines: diff.removed_lines,
     sheetDiffs,
+    structuralChanges,
     llmConfig: settings.llm,
   });
 
@@ -1442,6 +1538,7 @@ export async function compareTwoDocuments({
     new_text: newText.slice(0, PREVIEW_CACHE_LIMIT),
     ...(targetExtracted.sheets ? { sheets: targetExtracted.sheets } : {}),
     ...(sheetDiffs ? { sheet_diffs: sheetDiffs } : {}),
+    ...(structuralChanges?.length ? { structural_changes: structuralChanges } : {}),
     excerpt: newText.slice(0, 1200),
     summary,
     was_cloud_only: false,

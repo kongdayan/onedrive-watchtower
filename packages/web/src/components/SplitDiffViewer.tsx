@@ -6,11 +6,18 @@ import {
   Copy,
   Check,
   FileDiff,
+  Image as ImageIcon,
+  Info,
+  Layers,
+  LayoutGrid,
+  MessageSquare,
   Rows3,
   Search,
+  ShieldCheck,
+  StickyNote,
   WrapText,
 } from 'lucide-react';
-import type { DiffLine, SplitDiffRow } from '@watchtower/shared';
+import type { DiffLine, DocStructuralChange, SplitDiffRow } from '@watchtower/shared';
 import { buildClientSplitRows, diffInlineTokens, type InlineSegment } from '@/lib/textDiff';
 import { cn, formatTimestamp } from '@/lib/utils';
 import { Button } from './ui/button';
@@ -29,6 +36,7 @@ export interface SplitDiffViewerProps {
   rightMeta?: string;
   leftVersionLabel?: string;
   rightVersionLabel?: string;
+  structuralChanges?: DocStructuralChange[];
   analyzedAt?: number;
   previousAnalyzedAt?: number | null;
   onConfigureSharePoint?: () => void;
@@ -154,6 +162,25 @@ function fallbackSplitFromUnified(lines: DiffLine[]): SplitDiffRow[] {
   return rows;
 }
 
+function structuralIcon(category: DocStructuralChange['category']) {
+  switch (category) {
+    case 'slides':
+      return Layers;
+    case 'media':
+      return ImageIcon;
+    case 'layout':
+      return LayoutGrid;
+    case 'label':
+      return ShieldCheck;
+    case 'notes':
+      return StickyNote;
+    case 'comments':
+      return MessageSquare;
+    case 'metadata':
+      return Info;
+  }
+}
+
 export function SplitDiffViewer({
   fileName,
   hasPreviousSnapshot,
@@ -167,6 +194,7 @@ export function SplitDiffViewer({
   rightMeta,
   leftVersionLabel,
   rightVersionLabel,
+  structuralChanges,
   analyzedAt,
   previousAnalyzedAt,
   onConfigureSharePoint,
@@ -436,6 +464,51 @@ export function SplitDiffViewer({
           )}
         </div>
       )}
+
+      {/* Non-text / structural changes banner (PPTX images, layout, slide count, Purview labels, etc.) */}
+      {structuralChanges && structuralChanges.length > 0 && !customMode && (
+        <div className="shrink-0 space-y-2 border-b bg-violet-500/[0.06] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-violet-900 dark:text-violet-200">
+              检测到 {structuralChanges.length} 项非文本 / 结构变更
+              {addedLines === 0 && removedLines === 0 && '（正文无文本差异）'}
+            </span>
+            {addedLines === 0 && removedLines === 0 && (
+              <span className="text-[11px] text-muted-foreground">
+                可在右侧「版本历史」点选其他版本查看正文差异
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {structuralChanges.map((item, i) => {
+              const Icon = structuralIcon(item.category);
+              return (
+                <div
+                  key={`${item.category}-${i}`}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-violet-500/25 bg-background/90 px-2.5 py-1 text-xs"
+                >
+                  <Icon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
+                  <span className="shrink-0 font-medium text-foreground">{item.label}：</span>
+                  <span className="truncate text-muted-foreground" title={item.detail}>
+                    {item.detail}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Identical text hint when neither text nor structural diffs were detected */}
+      {hasPreviousSnapshot &&
+        !customMode &&
+        addedLines === 0 &&
+        removedLines === 0 &&
+        (!structuralChanges || structuralChanges.length === 0) && (
+          <div className="shrink-0 border-b bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
+            当前对比的两个版本正文内容完全一致（0 行变动），可在右侧「版本历史」点选更早版本查看改动。
+          </div>
+        )}
 
       {/* Main Split / Unified Diff Table */}
       <div className="min-h-0 flex-1 overflow-auto bg-card">

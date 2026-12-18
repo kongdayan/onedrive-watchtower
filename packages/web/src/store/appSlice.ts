@@ -9,6 +9,7 @@ import { api } from '@/api/client';
 import type {
   DriveSourceSyncStatus,
   RootsResponse,
+  SharePointAuthStatus,
   SseEventEnrichedPayload,
   UpdateEvent,
   WatcherStatus,
@@ -51,6 +52,8 @@ interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   watchDialogTarget: Target | null;
   searchOpen: boolean;
   sourceStatuses: DriveSourceSyncStatus[];
+  sharepointStatus: SharePointAuthStatus | null;
+  spBannerDismissedKey: string;
   ready: boolean;
 }
 const initialState: AppState = {
@@ -70,6 +73,8 @@ const initialState: AppState = {
   watchDialogTarget: null,
   searchOpen: false,
   sourceStatuses: [],
+  sharepointStatus: null,
+  spBannerDismissedKey: '',
   ready: false,
 };
 export const fetchRoots = createAsyncThunk('app/roots', api.roots);
@@ -108,6 +113,21 @@ const appSlice = createSlice({
     },
     setUnread(s, a: PayloadAction<number>) {
       s.unreadWatched = a.payload;
+    },
+    setSharePointStatus(s, a: PayloadAction<SharePointAuthStatus>) {
+      const prev = s.sharepointStatus;
+      s.sharepointStatus = a.payload;
+      if (
+        prev?.state !== a.payload.state &&
+        (a.payload.state === 'expired' || a.payload.state === 'expiring_soon')
+      ) {
+        s.spBannerDismissedKey = '';
+      }
+    },
+    dismissSharePointBanner(s) {
+      if (s.sharepointStatus) {
+        s.spBannerDismissedKey = `${s.sharepointStatus.state}:${s.sharepointStatus.expires_at ?? 0}`;
+      }
     },
     openDiff(s, a: PayloadAction<OpenDiffPayload>) {
       if (a.payload === null) {
@@ -191,6 +211,7 @@ const appSlice = createSlice({
       s.perf = p.perf;
       s.unreadWatched = p.unread_watched;
       if (p.source_statuses) s.sourceStatuses = p.source_statuses;
+      if (p.sharepoint_status) s.sharepointStatus = p.sharepoint_status;
       s.ready = true;
     })
       .addCase(fetchAlerts.fulfilled, (s, a) => mergeAlerts(s, a.payload))
@@ -227,6 +248,8 @@ export const {
   setWatcher,
   setPerf,
   setUnread,
+  setSharePointStatus,
+  dismissSharePointBanner,
   openDiff,
   openPreview,
   setActiveDiffMeta,
