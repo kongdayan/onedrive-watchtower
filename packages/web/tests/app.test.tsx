@@ -101,6 +101,94 @@ const responses: Record<string, unknown> = {
     markdown: '# 团队简报\n\n- **AI\\_at\\_SJ.xlsx** · Ada',
     stats: { tags_covered: 1, total_changes: 1, contributors: 1, silent_alerts: 0 },
   },
+  '/api/teams/meetings': {
+    items: [
+      {
+        id: 'm1',
+        title: 'sj cv and sj projects',
+        file_title: 'sj cv and sj projects-20261204.mp4',
+        conv_topic: 'sj cv',
+        timestamp: '2026-12-04T08:02:38Z',
+        timestamp_ms: Date.parse('2026-12-04T08:02:38Z'),
+        duration: '1:28:18',
+        duration_sec: 5298,
+        content_types: 'Recording+Transcript',
+        transcript_status: 'available',
+        organizer: 'Hui Huang Tan',
+        organizer_id: 'org1',
+        initiator: 'Hui Huang Tan',
+        storage_owner: 'Hui Huang Tan',
+        storage_type: 'MeetingOrganizerOneDrive',
+        storage_bucket: 'OtherUserOneDrive',
+        tenant_label: '',
+        recording_share_url: 'https://surbanajurong-my.sharepoint.com/:v:/p/huihuang_tan/IQ1',
+        recording_web_url: '',
+        teams_recap_url: 'https://teams.microsoft.com/l/meetingrecap?driveId=b1&driveItemId=m1',
+        transcript_api_url: 'https://surbanajurong-my.sharepoint.com/personal/h/_api/v2.1/content',
+        transcript_list_api_url: '',
+        transcript_id: 'tr1',
+        notes_url: '',
+        meeting_join_url: '',
+        drive_id: 'b1',
+        drive_item_id: 'm1',
+        call_id: 'c1',
+        ical_uid: '',
+        conversation_id: '',
+        sources: ['replychains-2'],
+        has_local_transcript: false,
+      },
+    ],
+    total: 1,
+    last_scanned_at: 1796371358,
+    indexed_db_path: '/mock/teams',
+    detected_path: '/mock/teams',
+    stats: {
+      total: 1,
+      with_recording: 1,
+      available_transcripts: 1,
+      recap_pending: 0,
+      recording_only: 0,
+      local_interpreted: 0,
+      by_bucket: { OtherUserOneDrive: 1 },
+    },
+  },
+  '/api/teams/meetings/m1/transcript': {
+    meeting: {
+      id: 'm1',
+      title: 'sj cv and sj projects',
+      file_title: 'sj cv and sj projects-20261204.mp4',
+      conv_topic: 'sj cv',
+      timestamp: '2026-12-04T08:02:38Z',
+      timestamp_ms: Date.parse('2026-12-04T08:02:38Z'),
+      duration: '1:28:18',
+      duration_sec: 5298,
+      content_types: 'Recording+Transcript',
+      transcript_status: 'available',
+      organizer: 'Hui Huang Tan',
+      organizer_id: 'org1',
+      initiator: 'Hui Huang Tan',
+      storage_owner: 'Hui Huang Tan',
+      storage_type: 'MeetingOrganizerOneDrive',
+      storage_bucket: 'OtherUserOneDrive',
+      tenant_label: '',
+      recording_share_url: 'https://surbanajurong-my.sharepoint.com/:v:/p/huihuang_tan/IQ1',
+      recording_web_url: '',
+      teams_recap_url: 'https://teams.microsoft.com/l/meetingrecap?driveId=b1&driveItemId=m1',
+      transcript_api_url: 'https://surbanajurong-my.sharepoint.com/personal/h/_api/v2.1/content',
+      transcript_list_api_url: '',
+      transcript_id: 'tr1',
+      notes_url: '',
+      meeting_join_url: '',
+      drive_id: 'b1',
+      drive_item_id: 'm1',
+      call_id: 'c1',
+      ical_uid: '',
+      conversation_id: '',
+      sources: ['replychains-2'],
+      has_local_transcript: false,
+    },
+    transcript: null,
+  },
 };
 it('navigates the seven views, gates analysis, handles SSE and sends the expected requests', async () => {
   const requests: string[] = [];
@@ -181,6 +269,12 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(el.textContent).toContain('团队简报');
     expect(el.textContent).toContain('AI_at_SJ.xlsx');
     expect(el.textContent).not.toContain('AI\\_at\\_SJ');
+    await click('nav button', 'Teams 会议');
+    expect(el.textContent).toContain('sj cv and sj projects');
+    expect(el.textContent).toContain('有 Transcript');
+    await click('main button', '解读 / 详情');
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain('打开 SharePoint 在线回放页');
+    await click('[role=dialog] button', '关闭');
     await click('nav button', '已关注列表');
     expect(el.textContent).toContain('7 天无更新告警');
     await click('nav button', '数据源与配置');

@@ -15,12 +15,14 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Video,
 } from 'lucide-react';
 import type {
   AppSettings,
   DriveSourceConfig,
   DiscoveredDriveSource,
   SharePointAuthConfig,
+  TeamsConfig,
 } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
@@ -30,6 +32,7 @@ import {
   discoverSources,
   rebuildSnapshot,
 } from '@/store/settingsSlice';
+import { scanTeamsMeetings } from '@/store/teamsSlice';
 import { fetchRoots, toast } from '@/store/appSlice';
 import { resetFinder } from '@/store/finderSlice';
 import { Choice, Toggle, Empty, TestPush } from '@/components/Common';
@@ -225,6 +228,7 @@ export function SettingsView() {
     (s) => s.settings,
   );
   const { scopes, perf, watcher, sseConnected } = useAppSelector((s) => s.app);
+  const { data: teamsData, scanning: teamsScanning } = useAppSelector((s) => s.teams);
   const [draft, set] = useState<AppSettings>();
   const [spTesting, setSpTesting] = useState(false);
   const [spTestResult, setSpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -247,6 +251,10 @@ export function SettingsView() {
     enabled: false,
     authMode: 'cookie',
     credential: '',
+  };
+  const teams: TeamsConfig = config.teams ?? {
+    enabled: true,
+    indexedDbPath: '',
   };
   const spSites = scopes.filter((s) => s.web_url && s.web_url.startsWith('https://'));
   const patch = (v: Partial<AppSettings>) => set({ ...config, ...v });
@@ -589,6 +597,56 @@ export function SettingsView() {
             )}
           </label>
           <TestResultBanner result={spTestResult} />
+        </Card>
+
+        <Card className="space-y-4 p-5">
+          <div className="heading">
+            <h3 className="line">
+              <Video className="size-4 text-blue-500" />
+              Teams 本地会议缓存（IndexedDB）
+            </h3>
+            <Badge variant={teams.enabled ? 'success' : 'secondary'}>
+              {teamsData?.total ? `已索引 ${teamsData.total} 场会议` : teams.enabled ? '自动探测' : '已禁用'}
+            </Badge>
+          </div>
+          <Toggle
+            label="启用本地 Microsoft Teams 会议记录与逐字稿解读"
+            checked={teams.enabled}
+            onChange={(enabled) => patch({ teams: { ...teams, enabled } })}
+          />
+          <Field
+            label="Teams IndexedDB 路径（留空自动探测 macOS / Windows 新版 Teams 缓存）"
+            placeholder={
+              teamsData?.detected_path ||
+              '~/Library/Containers/com.microsoft.teams2/.../https_teams.microsoft.com_0.indexeddb.leveldb'
+            }
+            value={teams.indexedDbPath}
+            onChange={(indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } })}
+          />
+          {teamsData?.detected_path && !teams.indexedDbPath && (
+            <p className="sub break-all">已自动探测：{teamsData.detected_path}</p>
+          )}
+          <div className="line">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={teamsScanning}
+              onClick={async () => {
+                const res = await d(scanTeamsMeetings(teams.indexedDbPath || undefined));
+                if (scanTeamsMeetings.fulfilled.match(res)) {
+                  d(toast(`Teams 扫描完成：共 ${res.payload.total} 场会议`));
+                }
+              }}
+            >
+              {teamsScanning ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="size-3.5" />
+              )}
+              立即扫描 Teams 会议
+            </Button>
+          </div>
         </Card>
 
         <Card className="space-y-4 p-5">

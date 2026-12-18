@@ -1,0 +1,397 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Copy,
+  ExternalLink,
+  FileAudio,
+  FileText,
+  LoaderCircle,
+  MessageSquareText,
+  Play,
+  RefreshCw,
+  Search,
+  Settings2,
+  Sparkles,
+  Video,
+} from 'lucide-react';
+import type { TeamsMeetingRecord, TeamsStorageBucket, TeamsTranscriptStatus } from '@watchtower/shared';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { setActiveView, toast } from '@/store/appSlice';
+import {
+  fetchTeamsMeetings,
+  openTeamsMeeting,
+  scanTeamsMeetings,
+} from '@/store/teamsSlice';
+import { Choice, Empty } from '@/components/Common';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { cn, formatCount, formatTimeShort, formatTimestamp } from '@/lib/utils';
+
+const GREASYFORK_URL = 'https://greasyfork.org/zh-CN/scripts/593870-teams-transcript-exporter';
+
+const STATUS_BADGE: Record<
+  TeamsTranscriptStatus,
+  { label: string; variant: 'success' | 'info' | 'warning' | 'secondary' }
+> = {
+  available: { label: '有 Transcript', variant: 'success' },
+  recap_pending: { label: 'Recap 待查', variant: 'info' },
+  recording_only: { label: '仅录屏 · 下音频', variant: 'warning' },
+  short_chunk: { label: '过短片段', variant: 'secondary' },
+};
+
+function bucketLabel(m: TeamsMeetingRecord): string {
+  switch (m.storage_bucket) {
+    case 'MyOneDrive':
+      return '我的 OneDrive';
+    case 'OtherUserOneDrive':
+      return '同事 OneDrive';
+    case 'SharePointTeamSite':
+      return 'SharePoint 团队站点';
+    case 'ExternalTenant':
+      return `外部 · ${m.tenant_label || '租户'}`;
+    case 'ShortChunk':
+      return '未导出短片段';
+  }
+}
+
+export function TeamsMeetingsView() {
+  const d = useAppDispatch();
+  const { data, loading, scanning } = useAppSelector((s) => s.teams);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [bucketFilter, setBucketFilter] = useState('');
+
+  useEffect(() => {
+    if (!data && !loading) void d(fetchTeamsMeetings());
+  }, [d, data, loading]);
+
+  const filtered = useMemo(() => {
+    const items = data?.items ?? [];
+    const q = query.trim().toLowerCase();
+    return items.filter((m) => {
+      if (statusFilter === 'interpreted') {
+        if (!m.has_local_transcript) return false;
+      } else if (statusFilter && m.transcript_status !== statusFilter) {
+        return false;
+      }
+      if (bucketFilter && m.storage_bucket !== bucketFilter) return false;
+      if (q) {
+        const hay = `${m.title} ${m.file_title} ${m.organizer} ${m.storage_owner} ${m.tenant_label}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [data, query, statusFilter, bucketFilter]);
+
+  async function handleScan() {
+    const res = await d(scanTeamsMeetings());
+    if (scanTeamsMeetings.fulfilled.match(res)) {
+      d(toast(`已扫描本地 Teams 缓存：共 ${res.payload.total} 场会议记录`));
+    }
+  }
+
+  async function copyApi(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      d(toast('已复制 SharePoint Transcript API 链接'));
+    } catch {
+      d(toast('复制失败'));
+    }
+  }
+
+  const stats = data?.stats;
+  const kpis = [
+    {
+      label: '全部会议',
+      value: stats?.total ?? 0,
+      filter: '',
+      icon: Video,
+      accent: 'text-blue-500',
+    },
+    {
+      label: '有 Transcript',
+      value: stats?.available_transcripts ?? 0,
+      filter: 'available',
+      icon: FileText,
+      accent: 'text-emerald-600',
+    },
+    {
+      label: '仅录屏（下音频）',
+      value: stats?.recording_only ?? 0,
+      filter: 'recording_only',
+      icon: FileAudio,
+      accent: 'text-amber-600',
+    },
+    {
+      label: '已本地解读',
+      value: stats?.local_interpreted ?? 0,
+      filter: 'interpreted',
+      icon: Sparkles,
+      accent: 'text-violet-600',
+    },
+  ];
+
+  return (
+    <div className="page">
+      <div className="heading">
+        <div>
+          <div className="line">
+            <Video className="size-5 text-blue-500" />
+            <h2>Teams 会议记录与逐字稿解读</h2>
+          </div>
+          <p className="sub mt-1">
+            直接解析本机 Microsoft Teams IndexedDB（含外部 Blob） ·{' '}
+            {data?.last_scanned_at
+              ? `上次扫描 ${formatTimeShort(data.last_scanned_at)}`
+              : '尚未扫描'}
+          </p>
+        </div>
+        <div className="line">
+          <a
+            href={GREASYFORK_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            title="打开 GreasyFork 安装脚本，在 SharePoint 录屏页或 Teams Recap 页一键导出音频/逐字稿"
+          >
+            油猴下载脚本
+            <ExternalLink className="size-3.5" />
+          </a>
+          <Button size="sm" variant="outline" disabled={scanning} onClick={() => void handleScan()}>
+            {scanning ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
+            {scanning ? '正在扫描…' : '重新扫描本地 Teams'}
+          </Button>
+        </div>
+      </div>
+
+      {/* KPI Cards (clickable quick filter) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {kpis.map((k) => {
+          const Icon = k.icon;
+          const active = statusFilter === k.filter;
+          return (
+            <button
+              key={k.label}
+              type="button"
+              onClick={() => setStatusFilter(active && k.filter ? '' : k.filter)}
+              className={cn(
+                'rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40',
+                active && 'border-primary/50 ring-1 ring-primary/25',
+              )}
+            >
+              <div className="sub flex items-center gap-1.5">
+                <Icon className={cn('size-3.5', k.accent)} />
+                <span>{k.label}</span>
+              </div>
+              <strong className="mt-2 block text-2xl font-semibold tracking-tight">
+                {formatCount(k.value)}
+              </strong>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Filter bar */}
+      <div className="line">
+        <div className="relative min-w-56 flex-1 max-w-sm">
+          <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+          <Input
+            className="pl-9"
+            placeholder="搜索会议主题、文件名或组织者…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <Choice
+          label="逐字稿状态"
+          width="w-40"
+          value={statusFilter}
+          options={[
+            ['', '全部状态'],
+            ['available', '有 Transcript'],
+            ['recap_pending', 'Recap 待查'],
+            ['recording_only', '仅录屏（下音频）'],
+            ['interpreted', '已本地解读'],
+            ['short_chunk', '过短片段'],
+          ]}
+          onChange={setStatusFilter}
+        />
+        <Choice
+          label="存储归属"
+          width="w-44"
+          value={bucketFilter}
+          options={[
+            ['', '全部存储归属'],
+            ['MyOneDrive' satisfies TeamsStorageBucket, '我的 OneDrive'],
+            ['OtherUserOneDrive' satisfies TeamsStorageBucket, '同事 OneDrive'],
+            ['SharePointTeamSite' satisfies TeamsStorageBucket, 'SharePoint 团队站点'],
+            ['ExternalTenant' satisfies TeamsStorageBucket, '外部租户'],
+          ]}
+          onChange={setBucketFilter}
+        />
+        {(query || statusFilter || bucketFilter) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setQuery('');
+              setStatusFilter('');
+              setBucketFilter('');
+            }}
+          >
+            重置筛选
+          </Button>
+        )}
+        <span className="sub ml-auto">
+          显示 {formatCount(filtered.length)} / {formatCount(data?.total ?? 0)} 场会议
+        </span>
+      </div>
+
+      {/* Table */}
+      <Card className="overflow-auto">
+        {!data && loading ? (
+          <Empty busy>正在扫描本机 Teams 会议记录…</Empty>
+        ) : data && data.total === 0 ? (
+          <div className="flex flex-col items-center gap-3 py-16 text-center">
+            <Video className="size-9 text-muted-foreground" />
+            <p className="text-sm font-medium">暂未扫描到本机 Microsoft Teams 会议记录</p>
+            <p className="sub max-w-md">
+              {data.indexed_db_path
+                ? `当前路径：${data.indexed_db_path}`
+                : '未自动探测到 Teams IndexedDB 目录，可前往配置页手动指定路径。'}
+            </p>
+            <div className="line">
+              <Button size="sm" disabled={scanning} onClick={() => void handleScan()}>
+                <RefreshCw className={scanning ? 'animate-spin' : ''} />
+                扫描本地 Teams
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => d(setActiveView('settings'))}>
+                <Settings2 />
+                配置 Teams 缓存路径
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-36">会议时间 / 时长</TableHead>
+                <TableHead>会议主题</TableHead>
+                <TableHead className="w-36">Transcript 状态</TableHead>
+                <TableHead className="w-44">组织者 / 归属</TableHead>
+                <TableHead className="w-56">在线回放与链接</TableHead>
+                <TableHead className="w-28 text-right">解读</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((m) => {
+                const badge = STATUS_BADGE[m.transcript_status];
+                const playUrl = m.recording_share_url || m.recording_web_url;
+                return (
+                  <TableRow key={m.id}>
+                    <TableCell>
+                      <div className="font-medium">
+                        {m.timestamp_ms ? formatTimestamp(m.timestamp_ms / 1000) : '—'}
+                      </div>
+                      <p className="sub mt-0.5">{m.duration ? `时长 ${m.duration}` : '—'}</p>
+                    </TableCell>
+                    <TableCell>
+                      <button
+                        type="button"
+                        onClick={() => d(openTeamsMeeting(m.id))}
+                        className="block w-full truncate text-left font-medium hover:text-primary hover:underline"
+                        title={m.title}
+                      >
+                        {m.title}
+                      </button>
+                      <p
+                        className="sub mt-0.5 truncate"
+                        title={m.transcript_summary_preview || m.file_title}
+                      >
+                        {m.transcript_summary_preview || m.file_title || m.conv_topic || '—'}
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge variant={badge.variant}>{badge.label}</Badge>
+                        {m.has_local_transcript && <Badge variant="purple">已解读</Badge>}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="truncate" title={m.storage_owner || m.organizer}>
+                        {m.organizer || m.storage_owner || '—'}
+                      </div>
+                      <p className="sub mt-0.5 truncate">{bucketLabel(m)}</p>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {playUrl && (
+                          <a
+                            href={playUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="打开 SharePoint Stream 播放页（配合油猴脚本可下载音频或逐字稿）"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium transition-colors hover:bg-accent"
+                          >
+                            <Play className="size-3 text-blue-500" />
+                            回放
+                            <ExternalLink className="size-2.5 opacity-60" />
+                          </a>
+                        )}
+                        {m.teams_recap_url && (
+                          <a
+                            href={m.teams_recap_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="在浏览器打开 Teams Web Recap 页"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            Recap
+                            <ExternalLink className="size-2.5 opacity-60" />
+                          </a>
+                        )}
+                        {m.transcript_api_url && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            title="复制 SharePoint Transcript API 永久直链"
+                            onClick={() => void copyApi(m.transcript_api_url)}
+                          >
+                            <Copy className="size-3" />
+                            API
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="xs"
+                        variant={m.has_local_transcript ? 'default' : 'outline'}
+                        onClick={() => d(openTeamsMeeting(m.id))}
+                      >
+                        <MessageSquareText className="size-3" />
+                        {m.has_local_transcript ? '查看解读' : '解读 / 详情'}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+        {data && data.total > 0 && !filtered.length && (
+          <Empty>没有符合当前筛选条件的会议记录</Empty>
+        )}
+      </Card>
+    </div>
+  );
+}

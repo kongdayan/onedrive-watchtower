@@ -11,6 +11,7 @@ import {
   Search,
   RadioTower,
   Database,
+  Video,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 import { connect } from './store/live';
@@ -22,12 +23,14 @@ import { Card } from './components/ui/card';
 import { Separator } from './components/ui/separator';
 import { Notifications, NotificationOverlay } from './components/NotificationOverlay';
 import { DocDiffSheet } from './components/DocDiffSheet';
+import { TeamsTranscriptDialog } from './components/TeamsTranscriptDialog';
 import { WatchDialog } from './components/WatchDialog';
 import { TagPulseView } from './views/TagPulseView';
 import { TeamMatrixView } from './views/TeamMatrixView';
 import { LiveUpdatesView } from './views/LiveUpdatesView';
 import { TagDigestView } from './views/TagDigestView';
 import { VirtualFinderView } from './views/VirtualFinderView';
+import { TeamsMeetingsView } from './views/TeamsMeetingsView';
 import { WatchlistView } from './views/WatchlistView';
 import { SettingsView } from './views/SettingsView';
 const pages = {
@@ -35,7 +38,8 @@ const pages = {
   matrix: ['团队热力矩阵', Grid2X2, TeamMatrixView],
   updates: ['实时更新流', Zap, LiveUpdatesView],
   digest: ['周报 / 简报', NotebookText, TagDigestView],
-  finder: ['云盘目录树', FolderTree, VirtualFinderView],
+  finder: ['OneDrive 云盘', FolderTree, VirtualFinderView],
+  teams: ['Teams 会议', Video, TeamsMeetingsView],
   watchlist: ['已关注列表', Star, WatchlistView],
   settings: ['数据源与配置', Settings2, SettingsView],
 } as const;
@@ -46,6 +50,7 @@ export function App() {
     (s) => s.app,
   );
   const count = useAppSelector((s) => s.watchlist.items.length);
+  const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
   const [title, , Page] = pages[activeView];
   const files = scopes.reduce((n, x) => n + x.total_files, 0);
   const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
@@ -127,6 +132,9 @@ export function App() {
                         ) : (
                           <Badge variant={online ? 'success' : 'secondary'}>LIVE</Badge>
                         ))}
+                      {k === 'teams' && teamsCount > 0 && (
+                        <Badge variant="outline">{teamsCount}</Badge>
+                      )}
                       {k === 'watchlist' && <Badge variant="outline">{count}</Badge>}
                     </>
                   )}
@@ -186,6 +194,7 @@ export function App() {
       <NotificationOverlay />
       <WatchDialog />
       <DocDiffSheet />
+      <TeamsTranscriptDialog />
     </div>
   );
 }

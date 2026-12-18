@@ -7,7 +7,15 @@ import {
 } from '@reduxjs/toolkit';
 import { api } from '@/api/client';
 import type { RootsResponse, UpdateEvent, WatcherStatus, PerfMetrics } from '@watchtower/shared';
-export type View = 'pulse' | 'matrix' | 'updates' | 'digest' | 'finder' | 'watchlist' | 'settings';
+export type View =
+  | 'pulse'
+  | 'matrix'
+  | 'updates'
+  | 'digest'
+  | 'finder'
+  | 'teams'
+  | 'watchlist'
+  | 'settings';
 export interface Target {
   item_id: number;
   name: string;

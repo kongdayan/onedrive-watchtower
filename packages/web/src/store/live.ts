@@ -12,6 +12,7 @@ import {
 } from './appSlice';
 import { fetchWatchlist } from './watchlistSlice';
 import { fetchSettings } from './settingsSlice';
+import { fetchTeamsMeetings } from './teamsSlice';
 import { fetchTagPulse, fetchTeamMatrix } from './pulseSlice';
 import { fetchUpdateFilters, fetchUpdatesInitial, prependLiveEvents } from './updatesSlice';
 import { refreshColumns, resetFinder } from './finderSlice';
@@ -58,6 +59,7 @@ export function connect() {
   }
   reload();
   d(fetchSettings());
+  d(fetchTeamsMeetings());
   stream.onopen = () => {
     if (closed) return;
     d(setConnected(true));

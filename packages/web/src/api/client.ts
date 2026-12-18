@@ -16,6 +16,9 @@ import type {
   SharePointAuthConfig,
   TagPulseResponse,
   TeamMatrixResponse,
+  TeamsMeetingRecord,
+  TeamsMeetingsResponse,
+  TeamsTranscriptRecord,
   TreeItem,
   UpdateEvent,
   UpdateFilterOptionsResponse,
@@ -169,5 +172,37 @@ export const api = {
     request<{ ok: boolean; duration_ms: number; total_nodes: number; scopes: ScopeSummary[] }>(
       'snapshot/rebuild',
       'POST',
+    ),
+  teamsMeetings: () => request<TeamsMeetingsResponse>('teams/meetings'),
+  scanTeams: (indexedDbPath?: string) =>
+    request<TeamsMeetingsResponse>(
+      'teams/scan',
+      'POST',
+      indexedDbPath ? { indexedDbPath } : {},
+    ),
+  teamsTranscript: (id: string) =>
+    request<{ meeting: TeamsMeetingRecord; transcript: TeamsTranscriptRecord | null }>(
+      'teams/meetings/' + encodeURIComponent(id) + '/transcript',
+    ),
+  importTeamsTranscript: (
+    id: string,
+    body: { content: string; format?: 'vtt' | 'text'; source?: 'import' | 'paste' },
+  ) =>
+    request<{ ok: true; transcript: TeamsTranscriptRecord }>(
+      'teams/meetings/' + encodeURIComponent(id) + '/transcript',
+      'POST',
+      body,
+    ),
+  fetchTeamsTranscript: (id: string) =>
+    request<{ ok: true; transcript: TeamsTranscriptRecord }>(
+      'teams/meetings/' + encodeURIComponent(id) + '/transcript/fetch',
+      'POST',
+      {},
+    ),
+  summarizeTeamsTranscript: (id: string) =>
+    request<{ ok: true; transcript: TeamsTranscriptRecord }>(
+      'teams/meetings/' + encodeURIComponent(id) + '/transcript/summarize',
+      'POST',
+      {},
     ),
 };
