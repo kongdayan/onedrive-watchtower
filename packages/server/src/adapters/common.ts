@@ -143,6 +143,20 @@ export function publishSingleSource(file: string, source: DriveSourceConfig, sca
     (db) =>
       transaction(db, () => {
         const syncedAt = now();
+        // Preserve legacy generated_at for other sources that were indexed before per-source timestamps existed.
+        const prevGenerated = db.prepare("SELECT value FROM meta_info WHERE key='generated_at'").get()?.value;
+        if (typeof prevGenerated === 'string' && prevGenerated) {
+          const otherSources = rows<{ sid: string }>(
+            db,
+            "SELECT DISTINCT value AS sid FROM meta_info WHERE key LIKE 'source:%' AND value<>?",
+            source.id,
+          );
+          const preserve = db.prepare('INSERT OR IGNORE INTO meta_info(key,value) VALUES (?,?)');
+          for (const { sid } of otherSources) {
+            preserve.run('synced_at:' + sid, prevGenerated);
+          }
+        }
+
         const oldScopeKeys = new Set<string>(
           rows<{ sk: string }>(
             db,
