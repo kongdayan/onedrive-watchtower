@@ -389,8 +389,8 @@ export function App() {
       <aside
         aria-label="主导航栏"
         className={cn(
-          'flex h-full min-h-0 shrink-0 flex-col border-r bg-muted/50 px-2.5 py-3 transition-[width] duration-150',
-          collapsed ? 'w-16' : 'w-56',
+          'flex h-full min-h-0 shrink-0 flex-col border-r bg-muted/50 px-2 py-2.5 transition-[width] duration-150',
+          collapsed ? 'w-14' : 'w-52',
         )}
       >
         <div
@@ -561,7 +561,7 @@ export function App() {
         )}
       </aside>
       <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b bg-card px-4 xl:gap-3 xl:px-6">
+        <header className="flex h-12 shrink-0 items-center gap-2.5 border-b bg-card px-4 xl:px-5">
           <Button
             variant="ghost"
             size="icon"

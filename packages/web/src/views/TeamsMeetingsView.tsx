@@ -192,7 +192,7 @@ export function TeamsMeetingsView() {
             href={GREASYFORK_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border bg-card px-3.5 text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border bg-card px-2.5 text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground"
             title="打开 GreasyFork 安装脚本，在 SharePoint 录屏页或 Teams Recap 页一键导出音频/逐字稿"
           >
             油猴下载脚本
@@ -235,9 +235,9 @@ export function TeamsMeetingsView() {
       {/* Filter bar */}
       <div className="line">
         <div className="relative min-w-56 flex-1 max-w-sm">
-          <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+          <Search className="absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
           <Input
-            className="pl-9"
+            className="pl-8"
             placeholder="搜索会议主题、文件名或组织者…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

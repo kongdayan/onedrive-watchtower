@@ -60,8 +60,8 @@ export function Toggle({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex items-center justify-between gap-3 text-sm">
-      {label}
+    <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px]">
+      <span>{label}</span>
       <Switch checked={checked} onCheckedChange={onChange} />
     </label>
   );

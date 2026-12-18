@@ -105,7 +105,7 @@ export function LiveUpdatesView() {
     ];
   }
   return (
-    <div className="mx-auto flex h-full min-h-80 w-full max-w-[1620px] flex-col px-6 py-5 xl:px-8 xl:py-6">
+    <div className="flex h-full min-h-80 w-full flex-col px-5 py-4 xl:px-6 xl:py-5">
       <div className="shrink-0 space-y-4 pb-4">
         <div className="heading">
           <div className="line">

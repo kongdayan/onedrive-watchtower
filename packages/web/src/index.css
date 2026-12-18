@@ -124,18 +124,18 @@ body,
     border-color: var(--border);
   }
   h2 {
-    font-size: 1.25rem;
+    font-size: 1.0625rem;
     font-weight: 600;
-    letter-spacing: -0.025em;
+    letter-spacing: -0.02em;
   }
   h3 {
-    font-size: 0.95rem;
+    font-size: 0.875rem;
     font-weight: 600;
   }
 }
 @layer components {
   .page {
-    @apply mx-auto w-full max-w-[1620px] space-y-5 px-6 py-5 xl:px-8 xl:py-6;
+    @apply w-full space-y-4 px-5 py-4 xl:px-6 xl:py-5;
   }
   .line {
     @apply flex min-w-0 flex-wrap items-center gap-2;
