@@ -11,6 +11,7 @@ import {
   EyeOff,
   Folder,
   FolderOpen,
+  HardDrive,
   LoaderCircle,
   Play,
   Plus,
@@ -18,6 +19,7 @@ import {
   Save,
   ScanSearch,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Video,
@@ -45,7 +47,7 @@ import {
   rebuildSourceSnapshot,
 } from '@/store/settingsSlice';
 import { scanTeamsMeetings } from '@/store/teamsSlice';
-import { fetchRoots, toast } from '@/store/appSlice';
+import { fetchRoots, setSettingsSection, toast, type SettingsSection } from '@/store/appSlice';
 import { resetFinder } from '@/store/finderSlice';
 import { Choice, Toggle, Empty, Segments, TestPush } from '@/components/Common';
 import { PathPickerDialog } from '@/components/PathPickerDialog';
@@ -642,7 +644,9 @@ export function SettingsView() {
     result,
     sourceResults,
   } = useAppSelector((s) => s.settings);
-  const { scopes, perf, watcher, sseConnected, sourceStatuses } = useAppSelector((s) => s.app);
+  const { scopes, perf, watcher, sseConnected, sourceStatuses, settingsSection } = useAppSelector(
+    (s) => s.app,
+  );
   const { data: teamsData, scanning: teamsScanning } = useAppSelector((s) => s.teams);
   const watches = useAppSelector((s) => s.watchlist.items);
   const teamsItems = useAppSelector((s) => s.teams.data?.items ?? EMPTY_MEETINGS);
@@ -879,687 +883,847 @@ export function SettingsView() {
 
   const statusBySourceId = new Map(sourceStatuses.map((s) => [s.source_id, s]));
   const anySourceSyncing = rebuildingSourceIds.length > 0;
+  const enabledDrivesCount = driveSources.filter((s) => s.enabled).length;
+  const spReady = Boolean(sharepoint.enabled && sharepoint.credential.trim());
+  const webhookReady = Boolean(webhook.enabled && webhook.url.trim());
+  const llmReady = Boolean(llm.enabled && llm.baseUrl.trim() && llm.model.trim());
+
+  const navItems: Array<{
+    id: SettingsSection;
+    label: string;
+    desc: string;
+    heading: string;
+    headingDesc: string;
+    icon: typeof HardDrive;
+    badge?: string;
+    badgeVariant?: 'success' | 'info' | 'purple' | 'secondary' | 'warning';
+  }> = [
+    {
+      id: 'sources',
+      label: '数据源',
+      desc: 'OneDrive · SharePoint',
+      heading: '数据源（OneDrive / SharePoint）',
+      headingDesc: '配置本机 OneDrive 数据库独立同步与 SharePoint 云端历史版本对比凭证。',
+      icon: HardDrive,
+      badge: enabledDrivesCount ? `${enabledDrivesCount} 盘` : undefined,
+      badgeVariant: spReady ? 'success' : 'secondary',
+    },
+    {
+      id: 'teams',
+      label: 'Teams 会议',
+      desc: '本地 IndexedDB 缓存',
+      heading: 'Teams 本地会议缓存',
+      headingDesc: '自动解析本机新版 Teams 缓存中的录屏与逐字稿链接，无需注册企业应用。',
+      icon: Video,
+      badge: teamsData?.total ? `${teamsData.total}` : undefined,
+      badgeVariant: teams.enabled ? 'info' : 'secondary',
+    },
+    {
+      id: 'automation',
+      label: '推送自动化',
+      desc: '定时简报 · Webhook · AI',
+      heading: '推送与自动化',
+      headingDesc: '配置后台自动预 Diff、每日/每周定时简报推送、飞书/Teams Webhook 与 AI 摘要模型。',
+      icon: Zap,
+      badge: automation.digestScheduleEnabled
+        ? automation.digestScheduleTime
+        : webhookReady
+          ? '已配'
+          : undefined,
+      badgeVariant: automation.digestScheduleEnabled ? 'success' : 'purple',
+    },
+    {
+      id: 'general',
+      label: '系统常规',
+      desc: 'Diff 规则 · 运行诊断',
+      heading: '系统常规与运行诊断',
+      headingDesc: '管理静默告警默认阈值、热点与 Diff 大小上限，查看服务性能与本地库空间占用。',
+      icon: SlidersHorizontal,
+      badge: sseConnected && watcher?.online ? '在线' : '重连',
+      badgeVariant: sseConnected && watcher?.online ? 'success' : 'warning',
+    },
+  ];
+  const currentNav = navItems.find((n) => n.id === settingsSection) ?? navItems[0]!;
 
   return (
     <>
-    <div className="page relative max-w-5xl pb-10 pt-0 xl:pt-0">
-      <div className="heading sticky top-0 z-10 border-b bg-background py-4">
-        <h2>数据源与系统配置</h2>
-        <div className="line">
-          {draft && <span className="sub">有未保存的更改</span>}
-          <Button
-            type="button"
-            disabled={saving || rebuilding || anySourceSyncing}
-            onClick={() => void handleSave()}
-          >
-            {saving ? <LoaderCircle className="animate-spin" /> : <Save />}保存配置
-          </Button>
-        </div>
-      </div>
-      <div className={cn('min-w-0 space-y-4', (saving || rebuilding) && 'pointer-events-none opacity-75')}>
-        <div className="heading">
-          <h3>OneDrive 与云盘路径</h3>
-          <div className="line">
-            <Button
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-5 pb-12 pt-4 lg:flex-row lg:items-start lg:gap-7 xl:px-8">
+      <nav
+        aria-label="设置分类导航"
+        className="flex shrink-0 gap-1.5 overflow-x-auto border-b pb-3 lg:sticky lg:top-5 lg:w-56 lg:flex-col lg:overflow-visible lg:border-b-0 lg:pb-0"
+      >
+        <p className="mb-1 hidden px-2.5 text-[11px] font-medium text-muted-foreground lg:block">
+          设置分类
+        </p>
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = settingsSection === item.id;
+          return (
+            <button
+              key={item.id}
               type="button"
-              size="sm"
-              variant="outline"
-              disabled={discovering}
-              onClick={discover}
-            >
-              {discovering ? <LoaderCircle className="animate-spin" /> : <ScanSearch />}
-              自动探测本机云盘数据库
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={rebuilding || anySourceSyncing || !driveSources.some((s) => s.enabled)}
-              onClick={() => void rebuildAll()}
-              title="按已启用配置重新全量同步所有云盘"
-            >
-              <RefreshCw className={cn('size-3.5', rebuilding && 'animate-spin')} />
-              全部重新同步
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                patch({
-                  driveSources: [
-                    ...driveSources,
-                    {
-                      id: crypto.randomUUID(),
-                      label: '新数据源',
-                      adapter: 'generic-filesystem',
-                      enabled: true,
-                    },
-                  ],
-                })
-              }
-            >
-              <Plus />
-              添加数据源
-            </Button>
-          </div>
-        </div>
-        {result && (
-          <p className="sub">
-            上次全量同步：{formatCount(result.total_nodes)} 项 · {result.scopes.length} 个顶层目录 ·{' '}
-            {result.duration_ms} ms
-          </p>
-        )}
-        {discovered.map((s) => (
-          <Card key={s.id} className="flex items-center justify-between gap-4 p-4">
-            <div className="min-w-0 space-y-1 break-all">
-              <div className="line">
-                <b>{s.label}</b>
-                <Badge variant={s.status === 'ready' ? 'success' : 'warning'}>{s.status}</Badge>
-              </div>
-              {[s.dbfsPath, s.syncDbPath, s.mountRootPath].map(
-                (v, i) =>
-                  v && (
-                    <p className="sub" key={i}>
-                      {v}
-                    </p>
-                  ),
+              aria-current={active ? 'page' : undefined}
+              onClick={() => d(setSettingsSection(item.id))}
+              className={cn(
+                'flex shrink-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors lg:w-full',
+                active
+                  ? 'border-border bg-card text-foreground shadow-xs'
+                  : 'border-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground',
               )}
-              <p className="sub">
-                {s.notes} {s.detectedRootFolders.join('、')}
-              </p>
-            </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => apply(s)}>
-              应用此配置
-            </Button>
-          </Card>
-        ))}
-        {driveSources.map((s) => (
-          <Source
-            key={s.id}
-            source={s}
-            status={statusBySourceId.get(s.id)}
-            syncing={rebuilding || rebuildingSourceIds.includes(s.id)}
-            lastRun={sourceResults[s.id]}
-            globalBusy={saving || rebuilding}
-            patch={(v) =>
-              patch({ driveSources: driveSources.map((c) => (c.id === s.id ? { ...s, ...v } : c)) })
-            }
-            remove={() => patch({ driveSources: driveSources.filter((c) => c.id !== s.id) })}
-            openPicker={setPickerTarget}
-            onSync={() => void syncSingleSource(s)}
-          />
-        ))}
-
-        <Card className="space-y-4 p-5">
-          <h3>分析与内容 Diff</h3>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {numbers.map(([k, t]) => (
-              <label className="text-xs" key={k}>
-                {t}
-                <Input
-                  className="mt-2"
-                  type="number"
-                  required
-                  min="1"
-                  value={config[k] || ''}
-                  onChange={(e) => patch({ [k]: Number(e.target.value) })}
-                />
-              </label>
-            ))}
-          </div>
-          <Toggle
-            label="阅读云端文件后自动释放本地空间（阅后即焚）"
-            checked={config.autoEvictAfterDiff}
-            onChange={(autoEvictAfterDiff) => patch({ autoEvictAfterDiff })}
-          />
-        </Card>
-
-        <Card className="space-y-4 p-5">
-          <div className="heading">
-            <h3 className="line">
-              <Cloud className="size-4 text-sky-500" />
-              SharePoint 云端历史版本
-            </h3>
-            <Badge variant={sharepoint.enabled && sharepoint.credential ? 'success' : 'secondary'}>
-              {sharepoint.enabled && sharepoint.credential ? '已启用' : '未配置'}
-            </Badge>
-          </div>
-          <Toggle
-            label="启用 SharePoint 官方历史版本对比（任意文件直接对比 v(N-1) vs v(N)）"
-            checked={sharepoint.enabled}
-            onChange={(enabled) => patch({ sharepoint: { ...sharepoint, enabled } })}
-          />
-          <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3.5 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">
-              免注册企业应用配置步骤（凭证仅存本地数据库，且严格只发往官方 *.sharepoint.com）：
-            </p>
-            <ol className="list-decimal space-y-1 pl-4 leading-relaxed">
-              <li>
-                在浏览器打开并确认已登录公司 SharePoint 站点
-                {spSites.length > 0 && (
-                  <span className="ml-1 inline-flex flex-wrap gap-2">
-                    {spSites.map((s) => (
-                      <a
-                        key={s.scope_key}
-                        href={s.web_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-0.5 text-primary underline underline-offset-2"
-                      >
-                        {s.display_name}
-                        <ExternalLink className="size-3" />
-                      </a>
-                    ))}
-                  </span>
-                )}
-              </li>
-              <li>
-                可使用 <b>Cookie-Editor</b> 等浏览器插件直接导出 JSON 数组，或按{' '}
-                <code>⌥⌘I</code>（F12）→ <b>Network</b> 复制 <code>sharepoint.com</code> 请求头里的{' '}
-                <code>Cookie</code>（含 <code>FedAuth</code> 与 <code>rtFa</code>）
-              </li>
-              <li>粘贴到下方并点击「测试连接」，显示你的姓名与站点名称后保存即可。</li>
-            </ol>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Choice
-              label="鉴权方式"
-              width="w-60"
-              value={sharepoint.authMode}
-              options={[
-                ['cookie', '浏览器会话 Cookie（推荐 · 免审批）'],
-                ['bearer', 'OAuth Bearer Access Token'],
-              ]}
-              onChange={(v) =>
-                patch({
-                  sharepoint: { ...sharepoint, authMode: v as SharePointAuthConfig['authMode'] },
-                })
-              }
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="shrink-0"
-              disabled={spTesting || !sharepoint.credential.trim()}
-              onClick={() => void testSharePoint()}
             >
-              {spTesting ? (
-                <LoaderCircle className="size-3.5 animate-spin" />
-              ) : (
-                <Cloud className="size-3.5" />
-              )}
-              测试连接
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="shrink-0"
-              onClick={() => setShowSpCred((v) => !v)}
-            >
-              {showSpCred ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-              {showSpCred ? '隐藏凭证' : '明文查看'}
-            </Button>
-          </div>
-          <label className="block space-y-1.5 text-xs">
-            <span>
-              {sharepoint.authMode === 'bearer'
-                ? 'OAuth Bearer Access Token'
-                : 'SharePoint Cookie（支持直接粘贴 Cookie-Editor 导出的 JSON 数组，或 FedAuth=...; rtFa=...）'}
-            </span>
-            {showSpCred ? (
-              <Textarea
-                rows={3}
-                className="font-mono text-xs"
-                placeholder={
-                  sharepoint.authMode === 'bearer'
-                    ? 'eyJ0eXAiOiJKV1QiLCJhbGciOi...'
-                    : 'FedAuth=...; rtFa=...'
-                }
-                value={sharepoint.credential}
-                onChange={(e) =>
-                  patch({ sharepoint: { ...sharepoint, credential: e.target.value } })
-                }
-              />
-            ) : (
-              <Input
-                type="text"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                data-lpignore="true"
-                data-1p-ignore="true"
-                data-bwignore="true"
-                className="secret-mask font-mono text-xs"
-                placeholder={
-                  sharepoint.authMode === 'bearer'
-                    ? '粘贴 Bearer Access Token...'
-                    : '粘贴浏览器 Request Headers 中的 Cookie...'
-                }
-                value={sharepoint.credential}
-                onChange={(e) =>
-                  patch({ sharepoint: { ...sharepoint, credential: e.target.value } })
-                }
-              />
-            )}
-          </label>
-          <TestResultBanner result={spTestResult} />
-        </Card>
-
-        <Card className="space-y-4 p-5">
-          <div className="heading">
-            <h3 className="line">
-              <Video className="size-4 text-blue-500" />
-              Teams 本地会议缓存（IndexedDB）
-            </h3>
-            <Badge variant={teams.enabled ? 'success' : 'secondary'}>
-              {teamsData?.total ? `已索引 ${teamsData.total} 场会议` : teams.enabled ? '自动探测' : '已禁用'}
-            </Badge>
-          </div>
-          <Toggle
-            label="启用本地 Microsoft Teams 会议记录与逐字稿解读"
-            checked={teams.enabled}
-            onChange={(enabled) => patch({ teams: { ...teams, enabled } })}
-          />
-          <PathField
-            label="Teams IndexedDB 路径（留空自动探测 macOS / Windows 新版 Teams 缓存）"
-            placeholder={
-              teamsData?.detected_path ||
-              '~/Library/Containers/com.microsoft.teams2/.../https_teams.microsoft.com_0.indexeddb.leveldb'
-            }
-            value={teams.indexedDbPath}
-            onChange={(indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } })}
-            onBrowse={() =>
-              setPickerTarget({
-                mode: 'dir',
-                title: '选择 Teams IndexedDB 目录（*.indexeddb.leveldb）',
-                initialPath: teams.indexedDbPath || teamsData?.detected_path || undefined,
-                onSelect: (indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } }),
-              })
-            }
-          />
-          {teamsData?.detected_path && !teams.indexedDbPath && (
-            <p className="sub break-all">已自动探测：{teamsData.detected_path}</p>
-          )}
-          <div className="line">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={teamsScanning}
-              onClick={async () => {
-                const res = await d(scanTeamsMeetings(teams.indexedDbPath || undefined));
-                if (scanTeamsMeetings.fulfilled.match(res)) {
-                  d(toast(`Teams 扫描完成：共 ${res.payload.total} 场会议`));
-                }
-              }}
-            >
-              {teamsScanning ? (
-                <LoaderCircle className="size-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="size-3.5" />
-              )}
-              立即扫描 Teams 会议
-            </Button>
-          </div>
-        </Card>
-
-        <Card className="space-y-4 p-5">
-          <div className="heading">
-            <h3 className="line">
-              <Sparkles className="size-4 text-violet-500" />
-              AI 智能摘要（OpenAI 兼容模型）
-            </h3>
-            <Badge variant={llm.enabled && llm.baseUrl && llm.model ? 'success' : 'secondary'}>
-              {llm.enabled && llm.baseUrl && llm.model ? '已启用' : '规则引擎'}
-            </Badge>
-          </div>
-          <Toggle
-            label="启用 OpenAI 兼容模型生成三点变更结论"
-            checked={llm.enabled}
-            onChange={(enabled) => patch({ llm: { ...llm, enabled } })}
-          />
-          <p className="sub">未启用时自动使用本地规则引擎；启用后会将差异片段发送到下方模型服务。</p>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {llmFields.map((f) => (
-              <Field
-                key={f.key}
-                label={f.label}
-                placeholder={f.placeholder}
-                value={llm[f.key]}
-                required={llm.enabled && f.key !== 'apiKey'}
-                type={f.type === 'password' ? 'text' : f.type}
-                secret={f.type === 'password'}
-                onChange={(v) => patch({ llm: { ...llm, [f.key]: v } })}
-              />
-            ))}
-          </div>
-          <div className="line">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={llmTesting || !llm.baseUrl.trim() || !llm.model.trim()}
-              onClick={() => void testLlm()}
-            >
-              {llmTesting ? (
-                <LoaderCircle className="size-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="size-3.5" />
-              )}
-              测试模型连接
-            </Button>
-          </div>
-          <TestResultBanner result={llmTestResult} />
-        </Card>
-
-        <Card className="space-y-4 p-5">
-          <div className="heading">
-            <h3 className="line">
-              <Send className="size-4 text-blue-500" />
-              简报推送 Webhook
-            </h3>
-            <Badge variant={webhook.enabled && webhook.url ? 'success' : 'secondary'}>
-              {webhook.enabled && webhook.url ? '已启用' : '未配置'}
-            </Badge>
-          </div>
-          <Toggle
-            label="启用简报 Webhook 推送"
-            checked={webhook.enabled}
-            onChange={(enabled) => patch({ webhook: { ...webhook, enabled } })}
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <Choice
-              label="Webhook 服务"
-              value={webhook.provider}
-              options={[
-                ['feishu', '飞书'],
-                ['teams', 'Teams'],
-                ['generic', '通用 Webhook'],
-              ]}
-              onChange={(v) =>
-                patch({ webhook: { ...webhook, provider: v as typeof webhook.provider } })
-              }
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={whTesting || !webhook.url.trim()}
-              onClick={() => void testWebhook()}
-            >
-              {whTesting ? (
-                <LoaderCircle className="size-3.5 animate-spin" />
-              ) : (
-                <Send className="size-3.5" />
-              )}
-              发送测试消息
-            </Button>
-          </div>
-          <Field
-            label="Webhook URL"
-            secret
-            placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
-            value={webhook.url}
-            required={webhook.enabled}
-            onChange={(url) => patch({ webhook: { ...webhook, url } })}
-          />
-          <TestResultBanner result={whTestResult} />
-        </Card>
-
-        <Card className="space-y-5 p-5">
-          <div className="heading">
-            <h3 className="line">
-              <Zap className="size-4 text-amber-500" />
-              自动化智能与定时推送
-            </h3>
-            <div className="line">
-              {automation.autoPreDiffEnabled && <Badge variant="purple">后台自动预 Diff</Badge>}
-              <Badge variant={automation.digestScheduleEnabled ? 'success' : 'secondary'}>
-                {automation.digestScheduleEnabled
-                  ? `定时 ${automation.digestScheduleTime}`
-                  : '定时未开启'}
-              </Badge>
-            </div>
-          </div>
-
-          <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold">关注目录变动 · 后台自动预 Diff</span>
-              {autoStatus && (
-                <span className="text-[11px] text-muted-foreground">
-                  队列 {autoStatus.auto_diff_queue_size} · 已完成 {autoStatus.auto_diff_completed}
-                  {autoStatus.auto_diff_failed > 0 ? ` · 跳过/失败 ${autoStatus.auto_diff_failed}` : ''}
-                </span>
-              )}
-            </div>
-            <Toggle
-              label="关注目录有新变动时，后台自动计算 Diff 并在通知与更新流中直出 1 句话结论"
-              checked={automation.autoPreDiffEnabled}
-              onChange={(autoPreDiffEnabled) => patchAutomation({ autoPreDiffEnabled })}
-            />
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="flex items-center gap-2">
-                <span className="text-muted-foreground">自动预 Diff 文件上限</span>
-                <Input
-                  className="h-8 w-20"
-                  type="number"
-                  min="1"
-                  max="50"
-                  value={automation.autoPreDiffMaxMb || ''}
-                  onChange={(e) =>
-                    patchAutomation({ autoPreDiffMaxMb: Math.max(1, Number(e.target.value) || 10) })
-                  }
-                />
-                <span className="text-muted-foreground">MB</span>
-              </label>
-              <span className="text-[11px] text-muted-foreground">
-                优先走 SharePoint 内存拉取（零本地下载），配合已启用的 LLM 直接输出三点业务结论。
-              </span>
-            </div>
-            <Toggle
-              label="预 Diff 产出结论后，立即推送单条变动速报到 Webhook（飞书 / Teams）"
-              checked={automation.instantWebhookAlert}
-              onChange={(instantWebhookAlert) => patchAutomation({ instantWebhookAlert })}
-            />
-            {automation.instantWebhookAlert && (!webhook.enabled || !webhook.url.trim()) && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                提示：需先在上方启用并填写 Webhook URL 才会实际发出实时速报。
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-3.5 rounded-lg border bg-muted/20 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-semibold">
-                <Clock className="size-3.5 text-blue-500" />
-                每日 / 每周定时简报自动推送（覆盖文档变动 + Teams 会议结论）
-              </span>
-              {autoStatus?.last_digest_run_at && (
-                <span
-                  className={cn(
-                    'text-[11px]',
-                    autoStatus.last_digest_ok
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-amber-700 dark:text-amber-300',
-                  )}
-                >
-                  上次推送 {formatTimeShort(autoStatus.last_digest_run_at)} ·{' '}
-                  {autoStatus.last_digest_message || (autoStatus.last_digest_ok ? '成功' : '失败')}
-                </span>
-              )}
-            </div>
-            <Toggle
-              label="开启定时自动汇总并推送到 Webhook（每天自动喂到飞书 / Teams）"
-              checked={automation.digestScheduleEnabled}
-              onChange={(digestScheduleEnabled) => patchAutomation({ digestScheduleEnabled })}
-            />
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="flex items-center gap-2">
-                <span className="text-muted-foreground">推送时间</span>
-                <Input
-                  type="time"
-                  className="h-8 w-32"
-                  value={automation.digestScheduleTime}
-                  onChange={(e) => patchAutomation({ digestScheduleTime: e.target.value })}
-                />
-              </label>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">统计窗口</span>
-                <Segments
-                  value={String(automation.digestWindowDays)}
-                  options={[
-                    ['1', '近 1 天（日报）'],
-                    ['7', '近 7 天（周报）'],
-                  ]}
-                  onChange={(v) => patchAutomation({ digestWindowDays: v === '7' ? 7 : 1 })}
-                />
-              </div>
-            </div>
-            <div className="space-y-1.5 text-xs">
-              <span className="text-muted-foreground">推送工作日</span>
-              <div className="flex flex-wrap gap-1.5">
-                {WEEKDAY_OPTIONS.map(([day, label]) => {
-                  const active = automation.digestScheduleDays.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleScheduleDay(day)}
-                      className={cn(
-                        'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                        active
-                          ? 'border-primary/40 bg-primary/12 text-primary'
-                          : 'border-border bg-background text-muted-foreground hover:bg-accent',
-                      )}
+              <Icon className={cn('size-4 shrink-0', active && 'text-blue-500')} />
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[13px] font-medium">{item.label}</span>
+                  {item.badge && (
+                    <Badge
+                      variant={item.badgeVariant ?? 'secondary'}
+                      className="h-4.5 px-1.5 text-[10px]"
                     >
-                      {label}
-                    </button>
-                  );
-                })}
+                      {item.badge}
+                    </Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 hidden truncate text-[11px] font-normal text-muted-foreground lg:block">
+                  {item.desc}
+                </p>
               </div>
-            </div>
-            {availableTags.length > 0 && (
-              <div className="space-y-1.5 text-xs">
-                <span className="text-muted-foreground">
-                  推送范围 Tag（不选则涵盖全部已关注目录与会议 Tag）
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {availableTags.map((tag) => {
-                    const active = automation.digestTags.includes(tag);
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => toggleDigestTag(tag)}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="min-w-0 flex-1 space-y-5">
+        <div className="heading sticky top-0 z-10 border-b bg-background/95 py-3 backdrop-blur">
+          <div className="min-w-0">
+            <h2>{currentNav.heading}</h2>
+            <p className="sub mt-0.5">{currentNav.headingDesc}</p>
+          </div>
+          <div className="line shrink-0">
+            {draft && (
+              <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                有未保存的更改
+              </span>
+            )}
+            <Button
+              type="button"
+              disabled={saving || rebuilding || anySourceSyncing}
+              onClick={() => void handleSave()}
+            >
+              {saving ? <LoaderCircle className="animate-spin" /> : <Save />}保存配置
+            </Button>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            'min-w-0 space-y-5',
+            (saving || rebuilding) && 'pointer-events-none opacity-75',
+          )}
+        >
+          {settingsSection === 'sources' && (
+            <>
+              <div className="space-y-4">
+                <div className="heading">
+                  <h3>OneDrive 与云盘路径</h3>
+                  <div className="line">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={discovering}
+                      onClick={discover}
+                    >
+                      {discovering ? <LoaderCircle className="animate-spin" /> : <ScanSearch />}
+                      自动探测本机云盘数据库
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={rebuilding || anySourceSyncing || !driveSources.some((s) => s.enabled)}
+                      onClick={() => void rebuildAll()}
+                      title="按已启用配置重新全量同步所有云盘"
+                    >
+                      <RefreshCw className={cn('size-3.5', rebuilding && 'animate-spin')} />
+                      全部重新同步
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        patch({
+                          driveSources: [
+                            ...driveSources,
+                            {
+                              id: crypto.randomUUID(),
+                              label: '新数据源',
+                              adapter: 'generic-filesystem',
+                              enabled: true,
+                            },
+                          ],
+                        })
+                      }
+                    >
+                      <Plus />
+                      添加数据源
+                    </Button>
+                  </div>
+                </div>
+                {result && (
+                  <p className="sub">
+                    上次全量同步：{formatCount(result.total_nodes)} 项 · {result.scopes.length} 个顶层目录 ·{' '}
+                    {result.duration_ms} ms
+                  </p>
+                )}
+                {discovered.map((s) => (
+                  <Card key={s.id} className="flex items-center justify-between gap-4 p-4">
+                    <div className="min-w-0 space-y-1 break-all">
+                      <div className="line">
+                        <b>{s.label}</b>
+                        <Badge variant={s.status === 'ready' ? 'success' : 'warning'}>{s.status}</Badge>
+                      </div>
+                      {[s.dbfsPath, s.syncDbPath, s.mountRootPath].map(
+                        (v, i) =>
+                          v && (
+                            <p className="sub" key={i}>
+                              {v}
+                            </p>
+                          ),
+                      )}
+                      <p className="sub">
+                        {s.notes} {s.detectedRootFolders.join('、')}
+                      </p>
+                    </div>
+                    <Button type="button" variant="outline" size="sm" onClick={() => apply(s)}>
+                      应用此配置
+                    </Button>
+                  </Card>
+                ))}
+                {driveSources.map((s) => (
+                  <Source
+                    key={s.id}
+                    source={s}
+                    status={statusBySourceId.get(s.id)}
+                    syncing={rebuilding || rebuildingSourceIds.includes(s.id)}
+                    lastRun={sourceResults[s.id]}
+                    globalBusy={saving || rebuilding}
+                    patch={(v) =>
+                      patch({ driveSources: driveSources.map((c) => (c.id === s.id ? { ...s, ...v } : c)) })
+                    }
+                    remove={() => patch({ driveSources: driveSources.filter((c) => c.id !== s.id) })}
+                    openPicker={setPickerTarget}
+                    onSync={() => void syncSingleSource(s)}
+                  />
+                ))}
+              </div>
+
+              <Card className="space-y-4 p-5">
+                <div className="heading">
+                  <h3 className="line">
+                    <Cloud className="size-4 text-sky-500" />
+                    SharePoint 云端历史版本
+                  </h3>
+                  <Badge variant={spReady ? 'success' : 'secondary'}>
+                    {spReady ? '已启用' : '未配置'}
+                  </Badge>
+                </div>
+                <Toggle
+                  label="启用 SharePoint 官方历史版本对比（任意文件直接对比 v(N-1) vs v(N)）"
+                  checked={sharepoint.enabled}
+                  onChange={(enabled) => patch({ sharepoint: { ...sharepoint, enabled } })}
+                />
+                <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3.5 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">
+                    免注册企业应用配置步骤（凭证仅存本地数据库，且严格只发往官方 *.sharepoint.com）：
+                  </p>
+                  <ol className="list-decimal space-y-1 pl-4 leading-relaxed">
+                    <li>
+                      在浏览器打开并确认已登录公司 SharePoint 站点
+                      {spSites.length > 0 && (
+                        <span className="ml-1 inline-flex flex-wrap gap-2">
+                          {spSites.map((s) => (
+                            <a
+                              key={s.scope_key}
+                              href={s.web_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-0.5 text-primary underline underline-offset-2"
+                            >
+                              {s.display_name}
+                              <ExternalLink className="size-3" />
+                            </a>
+                          ))}
+                        </span>
+                      )}
+                    </li>
+                    <li>
+                      可使用 <b>Cookie-Editor</b> 等浏览器插件直接导出 JSON 数组，或按{' '}
+                      <code>⌥⌘I</code>（F12）→ <b>Network</b> 复制 <code>sharepoint.com</code> 请求头里的{' '}
+                      <code>Cookie</code>（含 <code>FedAuth</code> 与 <code>rtFa</code>）
+                    </li>
+                    <li>粘贴到下方并点击「测试连接」，显示你的姓名与站点名称后保存即可。</li>
+                  </ol>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Choice
+                    label="鉴权方式"
+                    width="w-60"
+                    value={sharepoint.authMode}
+                    options={[
+                      ['cookie', '浏览器会话 Cookie（推荐 · 免审批）'],
+                      ['bearer', 'OAuth Bearer Access Token'],
+                    ]}
+                    onChange={(v) =>
+                      patch({
+                        sharepoint: { ...sharepoint, authMode: v as SharePointAuthConfig['authMode'] },
+                      })
+                    }
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    disabled={spTesting || !sharepoint.credential.trim()}
+                    onClick={() => void testSharePoint()}
+                  >
+                    {spTesting ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Cloud className="size-3.5" />
+                    )}
+                    测试连接
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={() => setShowSpCred((v) => !v)}
+                  >
+                    {showSpCred ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    {showSpCred ? '隐藏凭证' : '明文查看'}
+                  </Button>
+                </div>
+                <label className="block space-y-1.5 text-xs">
+                  <span>
+                    {sharepoint.authMode === 'bearer'
+                      ? 'OAuth Bearer Access Token'
+                      : 'SharePoint Cookie（支持直接粘贴 Cookie-Editor 导出的 JSON 数组，或 FedAuth=...; rtFa=...）'}
+                  </span>
+                  {showSpCred ? (
+                    <Textarea
+                      rows={3}
+                      className="font-mono text-xs"
+                      placeholder={
+                        sharepoint.authMode === 'bearer'
+                          ? 'eyJ0eXAiOiJKV1QiLCJhbGciOi...'
+                          : 'FedAuth=...; rtFa=...'
+                      }
+                      value={sharepoint.credential}
+                      onChange={(e) =>
+                        patch({ sharepoint: { ...sharepoint, credential: e.target.value } })
+                      }
+                    />
+                  ) : (
+                    <Input
+                      type="text"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      className="secret-mask font-mono text-xs"
+                      placeholder={
+                        sharepoint.authMode === 'bearer'
+                          ? '粘贴 Bearer Access Token...'
+                          : '粘贴浏览器 Request Headers 中的 Cookie...'
+                      }
+                      value={sharepoint.credential}
+                      onChange={(e) =>
+                        patch({ sharepoint: { ...sharepoint, credential: e.target.value } })
+                      }
+                    />
+                  )}
+                </label>
+                <TestResultBanner result={spTestResult} />
+              </Card>
+            </>
+          )}
+
+          {settingsSection === 'teams' && (
+            <Card className="space-y-4 p-5">
+              <div className="heading">
+                <h3 className="line">
+                  <Video className="size-4 text-blue-500" />
+                  Teams 本地会议缓存（IndexedDB）
+                </h3>
+                <Badge variant={teams.enabled ? 'success' : 'secondary'}>
+                  {teamsData?.total ? `已索引 ${teamsData.total} 场会议` : teams.enabled ? '自动探测' : '已禁用'}
+                </Badge>
+              </div>
+              <Toggle
+                label="启用本地 Microsoft Teams 会议记录与逐字稿解读"
+                checked={teams.enabled}
+                onChange={(enabled) => patch({ teams: { ...teams, enabled } })}
+              />
+              <PathField
+                label="Teams IndexedDB 路径（留空自动探测 macOS / Windows 新版 Teams 缓存）"
+                placeholder={
+                  teamsData?.detected_path ||
+                  '~/Library/Containers/com.microsoft.teams2/.../https_teams.microsoft.com_0.indexeddb.leveldb'
+                }
+                value={teams.indexedDbPath}
+                onChange={(indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } })}
+                onBrowse={() =>
+                  setPickerTarget({
+                    mode: 'dir',
+                    title: '选择 Teams IndexedDB 目录（*.indexeddb.leveldb）',
+                    initialPath: teams.indexedDbPath || teamsData?.detected_path || undefined,
+                    onSelect: (indexedDbPath) => patch({ teams: { ...teams, indexedDbPath } }),
+                  })
+                }
+              />
+              {teamsData?.detected_path && !teams.indexedDbPath && (
+                <p className="sub break-all">已自动探测：{teamsData.detected_path}</p>
+              )}
+              {teamsData && (
+                <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3.5 text-xs sm:grid-cols-4">
+                  <div>
+                    <p className="sub">已索引会议</p>
+                    <b className="mt-1 block">{formatCount(teamsData.stats.total)}</b>
+                  </div>
+                  <div>
+                    <p className="sub">有 Transcript</p>
+                    <b className="mt-1 block">{formatCount(teamsData.stats.available_transcripts)}</b>
+                  </div>
+                  <div>
+                    <p className="sub">已本地解读</p>
+                    <b className="mt-1 block">{formatCount(teamsData.stats.local_interpreted)}</b>
+                  </div>
+                  <div>
+                    <p className="sub">上次扫描</p>
+                    <b className="mt-1 block">
+                      {teamsData.last_scanned_at ? formatTimeShort(teamsData.last_scanned_at) : '尚未扫描'}
+                    </b>
+                  </div>
+                </div>
+              )}
+              <div className="line">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={teamsScanning}
+                  onClick={async () => {
+                    const res = await d(scanTeamsMeetings(teams.indexedDbPath || undefined));
+                    if (scanTeamsMeetings.fulfilled.match(res)) {
+                      d(toast(`Teams 扫描完成：共 ${res.payload.total} 场会议`));
+                    }
+                  }}
+                >
+                  {teamsScanning ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-3.5" />
+                  )}
+                  立即扫描 Teams 会议
+                </Button>
+                <span className="sub">后台每 30 秒自动检测本地 Teams 缓存变化并增量刷新。</span>
+              </div>
+            </Card>
+          )}
+
+          {settingsSection === 'automation' && (
+            <>
+              <Card className="space-y-5 p-5">
+                <div className="heading">
+                  <h3 className="line">
+                    <Zap className="size-4 text-amber-500" />
+                    自动化智能与定时推送
+                  </h3>
+                  <div className="line">
+                    {automation.autoPreDiffEnabled && <Badge variant="purple">后台自动预 Diff</Badge>}
+                    <Badge variant={automation.digestScheduleEnabled ? 'success' : 'secondary'}>
+                      {automation.digestScheduleEnabled
+                        ? `定时 ${automation.digestScheduleTime}`
+                        : '定时未开启'}
+                    </Badge>
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">关注目录变动 · 后台自动预 Diff</span>
+                    {autoStatus && (
+                      <span className="text-[11px] text-muted-foreground">
+                        队列 {autoStatus.auto_diff_queue_size} · 已完成 {autoStatus.auto_diff_completed}
+                        {autoStatus.auto_diff_failed > 0 ? ` · 跳过/失败 ${autoStatus.auto_diff_failed}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <Toggle
+                    label="关注目录有新变动时，后台自动计算 Diff 并在通知与更新流中直出 1 句话结论"
+                    checked={automation.autoPreDiffEnabled}
+                    onChange={(autoPreDiffEnabled) => patchAutomation({ autoPreDiffEnabled })}
+                  />
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <label className="flex items-center gap-2">
+                      <span className="text-muted-foreground">自动预 Diff 文件上限</span>
+                      <Input
+                        className="h-8 w-20"
+                        type="number"
+                        min="1"
+                        max="50"
+                        value={automation.autoPreDiffMaxMb || ''}
+                        onChange={(e) =>
+                          patchAutomation({ autoPreDiffMaxMb: Math.max(1, Number(e.target.value) || 10) })
+                        }
+                      />
+                      <span className="text-muted-foreground">MB</span>
+                    </label>
+                    <span className="text-[11px] text-muted-foreground">
+                      优先走 SharePoint 内存拉取（零本地下载），配合下方已启用的 LLM 直接输出业务结论。
+                    </span>
+                  </div>
+                  <Toggle
+                    label="预 Diff 产出结论后，立即推送单条变动速报到 Webhook（飞书 / Teams）"
+                    checked={automation.instantWebhookAlert}
+                    onChange={(instantWebhookAlert) => patchAutomation({ instantWebhookAlert })}
+                  />
+                  {automation.instantWebhookAlert && !webhookReady && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      提示：需先在下方启用并填写 Webhook URL 才会实际发出实时速报。
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-3.5 rounded-lg border bg-muted/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Clock className="size-3.5 text-blue-500" />
+                      每日 / 每周定时简报自动推送（覆盖文档变动 + Teams 会议结论）
+                    </span>
+                    {autoStatus?.last_digest_run_at && (
+                      <span
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors',
-                          active
-                            ? 'border-primary/40 bg-primary/12 font-medium text-primary'
-                            : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                          'text-[11px]',
+                          autoStatus.last_digest_ok
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-700 dark:text-amber-300',
                         )}
                       >
-                        {active && <Check className="size-3" />}
-                        {tag}
-                      </button>
-                    );
-                  })}
+                        上次推送 {formatTimeShort(autoStatus.last_digest_run_at)} ·{' '}
+                        {autoStatus.last_digest_message || (autoStatus.last_digest_ok ? '成功' : '失败')}
+                      </span>
+                    )}
+                  </div>
+                  <Toggle
+                    label="开启定时自动汇总并推送到 Webhook（每天自动喂到飞书 / Teams）"
+                    checked={automation.digestScheduleEnabled}
+                    onChange={(digestScheduleEnabled) => patchAutomation({ digestScheduleEnabled })}
+                  />
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <label className="flex items-center gap-2">
+                      <span className="text-muted-foreground">推送时间</span>
+                      <Input
+                        type="time"
+                        className="h-8 w-32"
+                        value={automation.digestScheduleTime}
+                        onChange={(e) => patchAutomation({ digestScheduleTime: e.target.value })}
+                      />
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">统计窗口</span>
+                      <Segments
+                        value={String(automation.digestWindowDays)}
+                        options={[
+                          ['1', '近 1 天（日报）'],
+                          ['7', '近 7 天（周报）'],
+                        ]}
+                        onChange={(v) => patchAutomation({ digestWindowDays: v === '7' ? 7 : 1 })}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    <span className="text-muted-foreground">推送工作日</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WEEKDAY_OPTIONS.map(([day, label]) => {
+                        const active = automation.digestScheduleDays.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => toggleScheduleDay(day)}
+                            className={cn(
+                              'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                              active
+                                ? 'border-primary/40 bg-primary/12 text-primary'
+                                : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                            )}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {availableTags.length > 0 && (
+                    <div className="space-y-1.5 text-xs">
+                      <span className="text-muted-foreground">
+                        推送范围 Tag（不选则涵盖全部已关注目录与会议 Tag）
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableTags.map((tag) => {
+                          const active = automation.digestTags.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => toggleDigestTag(tag)}
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                                active
+                                  ? 'border-primary/40 bg-primary/12 font-medium text-primary'
+                                  : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                              )}
+                            >
+                              {active && <Check className="size-3" />}
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={runningDigestNow || !webhookReady}
+                      onClick={() => void runDigestNow()}
+                    >
+                      {runningDigestNow ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <Play className="size-3.5" />
+                      )}
+                      {runningDigestNow ? '正在汇总并推送…' : '立即试跑定时推送'}
+                    </Button>
+                    {!webhookReady && (
+                      <span className="text-[11px] text-muted-foreground">
+                        先在下方配置并启用 Webhook 即可一键试跑
+                      </span>
+                    )}
+                  </div>
+                  <TestResultBanner result={digestRunResult} />
                 </div>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={runningDigestNow || !webhook.enabled || !webhook.url.trim()}
-                onClick={() => void runDigestNow()}
-              >
-                {runningDigestNow ? (
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-                {runningDigestNow ? '正在汇总并推送…' : '立即试跑定时推送'}
-              </Button>
-              {(!webhook.enabled || !webhook.url.trim()) && (
-                <span className="text-[11px] text-muted-foreground">
-                  先在上方配置并启用 Webhook 即可一键试跑
-                </span>
-              )}
-            </div>
-            <TestResultBanner result={digestRunResult} />
-          </div>
-        </Card>
+              </Card>
 
-        <Card className="space-y-4 p-5">
-          <div className="heading">
-            <h3 className="line">
-              <Activity className="size-4 text-emerald-500" />
-              系统运行状态与诊断
-            </h3>
-            <Badge variant={sseConnected && watcher?.online ? 'success' : 'warning'}>
-              {sseConnected && watcher?.online ? '实时同步中' : '同步连接中'}
-            </Badge>
-          </div>
-          {perf && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
-                <div>
-                  <p className="sub">查询 P50 / P95</p>
-                  <b className="mt-1 block">
-                    {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
-                  </b>
+              <Card className="space-y-4 p-5">
+                <div className="heading">
+                  <h3 className="line">
+                    <Send className="size-4 text-blue-500" />
+                    简报推送 Webhook
+                  </h3>
+                  <Badge variant={webhookReady ? 'success' : 'secondary'}>
+                    {webhookReady ? '已启用' : '未配置'}
+                  </Badge>
                 </div>
-                <div>
-                  <p className="sub">索引节点</p>
-                  <b className="mt-1 block">{formatCount(perf.indexed_nodes)}</b>
+                <Toggle
+                  label="启用简报 Webhook 推送"
+                  checked={webhook.enabled}
+                  onChange={(enabled) => patch({ webhook: { ...webhook, enabled } })}
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <Choice
+                    label="Webhook 服务"
+                    value={webhook.provider}
+                    options={[
+                      ['feishu', '飞书'],
+                      ['teams', 'Teams'],
+                      ['generic', '通用 Webhook'],
+                    ]}
+                    onChange={(v) =>
+                      patch({ webhook: { ...webhook, provider: v as typeof webhook.provider } })
+                    }
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={whTesting || !webhook.url.trim()}
+                    onClick={() => void testWebhook()}
+                  >
+                    {whTesting ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Send className="size-3.5" />
+                    )}
+                    发送测试消息
+                  </Button>
                 </div>
-                <div>
-                  <p className="sub">本地 DB 占用</p>
-                  <b className="mt-1 block">
-                    {perf.storage ? `${perf.storage.total_db_mb.toFixed(1)} MB` : '—'}
-                  </b>
+                <Field
+                  label="Webhook URL"
+                  secret
+                  placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                  value={webhook.url}
+                  required={webhook.enabled}
+                  onChange={(url) => patch({ webhook: { ...webhook, url } })}
+                />
+                <TestResultBanner result={whTestResult} />
+              </Card>
+
+              <Card className="space-y-4 p-5">
+                <div className="heading">
+                  <h3 className="line">
+                    <Sparkles className="size-4 text-violet-500" />
+                    AI 智能摘要（OpenAI 兼容模型）
+                  </h3>
+                  <Badge variant={llmReady ? 'success' : 'secondary'}>
+                    {llmReady ? '已启用' : '规则引擎'}
+                  </Badge>
                 </div>
-                <div>
-                  <p className="sub">内存占用 (RSS)</p>
-                  <b className="mt-1 block">{perf.rss_mb.toFixed(1)} MB</b>
+                <Toggle
+                  label="启用 OpenAI 兼容模型生成三点变更结论与会议纪要"
+                  checked={llm.enabled}
+                  onChange={(enabled) => patch({ llm: { ...llm, enabled } })}
+                />
+                <p className="sub">未启用时自动使用本地规则引擎；启用后会将差异片段发送到下方模型服务。</p>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  {llmFields.map((f) => (
+                    <Field
+                      key={f.key}
+                      label={f.label}
+                      placeholder={f.placeholder}
+                      value={llm[f.key]}
+                      required={llm.enabled && f.key !== 'apiKey'}
+                      type={f.type === 'password' ? 'text' : f.type}
+                      secret={f.type === 'password'}
+                      onChange={(v) => patch({ llm: { ...llm, [f.key]: v } })}
+                    />
+                  ))}
                 </div>
-                <div>
-                  <p className="sub">运行时长</p>
-                  <b className="mt-1 block">
-                    {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
-                  </b>
+                <div className="line">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={llmTesting || !llm.baseUrl.trim() || !llm.model.trim()}
+                    onClick={() => void testLlm()}
+                  >
+                    {llmTesting ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="size-3.5" />
+                    )}
+                    测试模型连接
+                  </Button>
                 </div>
-                <div>
-                  <p className="sub">SSE 客户端</p>
-                  <b className="mt-1 block">{perf.sse_clients}</b>
-                </div>
-              </div>
-              {perf.storage && (
-                <p className="sub">
-                  目录索引库 {perf.storage.meta_db_mb.toFixed(1)} MB · 状态与缓存库{' '}
-                  {perf.storage.state_db_mb.toFixed(1)} MB（事件流水{' '}
-                  {formatCount(perf.storage.update_events_rows)} 条、Diff 缓存{' '}
-                  {formatCount(perf.storage.diff_cache_rows)} 份、Teams 会议{' '}
-                  {formatCount(perf.storage.teams_meetings_rows)} 场）。后台每 6 小时自动修剪超过
-                  90 天 / 5 万条的历史流水与超过 200 份的 Diff 缓存，防止本地库无限增长。
-                </p>
-              )}
-            </div>
+                <TestResultBanner result={llmTestResult} />
+              </Card>
+            </>
           )}
-          <div className="heading">
-            <p className="sub">
-              发送一条模拟变动提醒，测试右上角弹窗与未读红点是否正常。
-            </p>
-            <TestPush label="测试通知" />
-          </div>
-        </Card>
+
+          {settingsSection === 'general' && (
+            <>
+              <Card className="space-y-4 p-5">
+                <h3>分析与内容 Diff 规则</h3>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {numbers.map(([k, t]) => (
+                    <label className="text-xs" key={k}>
+                      {t}
+                      <Input
+                        className="mt-2"
+                        type="number"
+                        required
+                        min="1"
+                        value={config[k] || ''}
+                        onChange={(e) => patch({ [k]: Number(e.target.value) })}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <Toggle
+                  label="阅读云端文件后自动释放本地空间（阅后即焚）"
+                  checked={config.autoEvictAfterDiff}
+                  onChange={(autoEvictAfterDiff) => patch({ autoEvictAfterDiff })}
+                />
+              </Card>
+
+              <Card className="space-y-4 p-5">
+                <div className="heading">
+                  <h3 className="line">
+                    <Activity className="size-4 text-emerald-500" />
+                    系统运行状态与诊断
+                  </h3>
+                  <Badge variant={sseConnected && watcher?.online ? 'success' : 'warning'}>
+                    {sseConnected && watcher?.online ? '实时同步中' : '同步连接中'}
+                  </Badge>
+                </div>
+                {perf && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
+                      <div>
+                        <p className="sub">查询 P50 / P95</p>
+                        <b className="mt-1 block">
+                          {perf.query_p50_ms.toFixed(1)} / {perf.query_p95_ms.toFixed(1)} ms
+                        </b>
+                      </div>
+                      <div>
+                        <p className="sub">索引节点</p>
+                        <b className="mt-1 block">{formatCount(perf.indexed_nodes)}</b>
+                      </div>
+                      <div>
+                        <p className="sub">本地 DB 占用</p>
+                        <b className="mt-1 block">
+                          {perf.storage ? `${perf.storage.total_db_mb.toFixed(1)} MB` : '—'}
+                        </b>
+                      </div>
+                      <div>
+                        <p className="sub">内存占用 (RSS)</p>
+                        <b className="mt-1 block">{perf.rss_mb.toFixed(1)} MB</b>
+                      </div>
+                      <div>
+                        <p className="sub">运行时长</p>
+                        <b className="mt-1 block">
+                          {Math.floor(perf.uptime_sec / 3600)}h {Math.floor(perf.uptime_sec / 60) % 60}m
+                        </b>
+                      </div>
+                      <div>
+                        <p className="sub">SSE 客户端</p>
+                        <b className="mt-1 block">{perf.sse_clients}</b>
+                      </div>
+                    </div>
+                    {perf.storage && (
+                      <p className="sub">
+                        目录索引库 {perf.storage.meta_db_mb.toFixed(1)} MB · 状态与缓存库{' '}
+                        {perf.storage.state_db_mb.toFixed(1)} MB（事件流水{' '}
+                        {formatCount(perf.storage.update_events_rows)} 条、Diff 缓存{' '}
+                        {formatCount(perf.storage.diff_cache_rows)} 份、Teams 会议{' '}
+                        {formatCount(perf.storage.teams_meetings_rows)} 场）。后台每 6 小时自动修剪超过
+                        90 天 / 5 万条的历史流水与超过 200 份的 Diff 缓存，防止本地库无限增长。
+                      </p>
+                    )}
+                  </div>
+                )}
+                <div className="heading">
+                  <p className="sub">
+                    发送一条模拟变动提醒，测试右上角弹窗与未读红点是否正常。
+                  </p>
+                  <TestPush label="测试通知" />
+                </div>
+              </Card>
+            </>
+          )}
+        </div>
       </div>
     </div>
     {pickerTarget && (

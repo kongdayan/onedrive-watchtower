@@ -14,7 +14,7 @@ import {
 import { UNTAGGED_LABEL, type DigestResponse, type TeamsMeetingRecord } from '@watchtower/shared';
 import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { setActiveView, toast } from '@/store/appSlice';
+import { openSettings, toast } from '@/store/appSlice';
 import { Segments, Toggle } from '@/components/Common';
 import { collectTagSuggestions } from '@/lib/tags';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -153,7 +153,7 @@ export function TagDigestView() {
         <h2>按 Tag 生成周报 / 晨会简报</h2>
         <button
           type="button"
-          onClick={() => d(setActiveView('settings'))}
+          onClick={() => d(openSettings('automation'))}
           className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
         >
           <Clock className="size-3.5 text-blue-500" />
@@ -306,7 +306,7 @@ export function TagDigestView() {
                     size="sm"
                     variant="outline"
                     className="text-muted-foreground"
-                    onClick={() => d(setActiveView('settings'))}
+                    onClick={() => d(openSettings('automation'))}
                   >
                     <Settings2 />
                     配置 Webhook 后可一键推送

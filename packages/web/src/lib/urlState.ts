@@ -1,4 +1,4 @@
-import type { DiffModalTab, View } from '@/store/appSlice';
+import type { DiffModalTab, SettingsSection, View } from '@/store/appSlice';
 
 export const VALID_VIEWS: readonly View[] = [
   'pulse',
@@ -11,10 +11,24 @@ export const VALID_VIEWS: readonly View[] = [
   'settings',
 ];
 
+export const VALID_SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  'sources',
+  'teams',
+  'automation',
+  'general',
+];
+
 const VIEW_SET = new Set<string>(VALID_VIEWS);
+const SETTINGS_SECTION_SET = new Set<string>(VALID_SETTINGS_SECTIONS);
 
 export function isValidView(value: string | null | undefined): value is View {
   return Boolean(value && VIEW_SET.has(value));
+}
+
+export function isValidSettingsSection(
+  value: string | null | undefined,
+): value is SettingsSection {
+  return Boolean(value && SETTINGS_SECTION_SET.has(value));
 }
 
 export function normalizeDrivePath(raw: string): string {
@@ -45,6 +59,7 @@ export function encodeReadablePath(rawPath: string): string {
 
 export interface ParsedAppUrl {
   view: View | null;
+  settingsSection: SettingsSection | null;
   path: string;
   finderTag: string;
   smartMode: 'recent' | 'large' | null;
@@ -61,13 +76,25 @@ export interface ParsedAppUrl {
 
 export function parseAppUrl(loc: { pathname: string; search: string }): ParsedAppUrl {
   const params = new URLSearchParams(loc.search);
-  const firstSegment = loc.pathname.replace(/^\/+/, '').split('/')[0] ?? '';
+  const segments = loc.pathname.replace(/^\/+/, '').split('/').filter(Boolean);
+  const firstSegment = segments[0] ?? '';
+  const secondSegment = segments[1] ?? '';
   const queryView = params.get('view');
 
   let view: View | null = isValidView(firstSegment)
     ? firstSegment
     : isValidView(queryView)
       ? queryView
+      : null;
+
+  const querySection = params.get('section');
+  const settingsSection: SettingsSection | null =
+    view === 'settings'
+      ? isValidSettingsSection(secondSegment)
+        ? secondSegment
+        : isValidSettingsSection(querySection)
+          ? querySection
+          : null
       : null;
 
   const path = normalizeDrivePath(params.get('path') ?? '');
@@ -102,11 +129,22 @@ export function parseAppUrl(loc: { pathname: string; search: string }): ParsedAp
   const action = (params.get('action') ?? '').trim();
   if (action) updatesFilters.action = action;
 
-  return { view, path, finderTag, smartMode, diff, diffTab, meetingId, updatesFilters };
+  return {
+    view,
+    settingsSection,
+    path,
+    finderTag,
+    smartMode,
+    diff,
+    diffTab,
+    meetingId,
+    updatesFilters,
+  };
 }
 
 export interface UrlSyncSnapshot {
   view: View;
+  settingsSection?: SettingsSection;
   finderPath?: string;
   finderTag?: string | null;
   smartMode?: 'search' | 'recent' | 'large' | null;
@@ -161,7 +199,10 @@ export function buildAppUrl(snapshot: UrlSyncSnapshot): string {
     parts.push(`meeting=${encodeURIComponent(snapshot.meetingId)}`);
   }
 
-  const pathname = `/${snapshot.view}`;
+  const pathname =
+    snapshot.view === 'settings' && snapshot.settingsSection
+      ? `/settings/${snapshot.settingsSection}`
+      : `/${snapshot.view}`;
   return parts.length ? `${pathname}?${parts.join('&')}` : pathname;
 }
 

@@ -18,8 +18,8 @@ import { api } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
   openDiff,
+  openSettings,
   setActiveDiffMeta,
-  setActiveView,
   toast,
   type DiffModalTab,
 } from '@/store/appSlice';
@@ -282,7 +282,7 @@ function Content({
 
   const goConfigureSharePoint = () => {
     dispatch(openDiff(null));
-    dispatch(setActiveView('settings'));
+    dispatch(openSettings('sources'));
   };
 
   function handleSelectVersion(targetId: string, baseId: string) {

@@ -23,6 +23,7 @@ export type View =
   | 'teams'
   | 'watchlist'
   | 'settings';
+export type SettingsSection = 'sources' | 'teams' | 'automation' | 'general';
 export interface Target {
   item_id: number;
   name: string;
@@ -37,6 +38,7 @@ export type DiffModalTab = 'diff' | 'preview' | 'summary';
 export type OpenDiffPayload = number | null | { id: number; tab?: DiffModalTab; path?: string };
 interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
   activeView: View;
+  settingsSection: SettingsSection;
   sseConnected: boolean;
   watcher: WatcherStatus | null;
   perf: PerfMetrics | null;
@@ -53,6 +55,7 @@ interface AppState extends Pick<RootsResponse, 'scopes' | 'meta'> {
 }
 const initialState: AppState = {
   activeView: 'pulse',
+  settingsSection: 'sources',
   sseConnected: false,
   watcher: null,
   perf: null,
@@ -86,6 +89,13 @@ const appSlice = createSlice({
   reducers: {
     setActiveView(s, a: PayloadAction<View>) {
       s.activeView = a.payload;
+    },
+    setSettingsSection(s, a: PayloadAction<SettingsSection>) {
+      s.settingsSection = a.payload;
+    },
+    openSettings(s, a: PayloadAction<SettingsSection | undefined>) {
+      s.activeView = 'settings';
+      if (a.payload) s.settingsSection = a.payload;
     },
     setConnected(s, a: PayloadAction<boolean>) {
       s.sseConnected = a.payload;
@@ -211,6 +221,8 @@ const appSlice = createSlice({
 });
 export const {
   setActiveView,
+  setSettingsSection,
+  openSettings,
   setConnected,
   setWatcher,
   setPerf,

@@ -21,7 +21,7 @@ import {
 import type { TeamsMeetingRecord, TreeItem } from '@watchtower/shared';
 import type { Ordering } from '@/api/client';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { openDiff, openPreview, openWatch, setActiveView, toast } from '@/store/appSlice';
+import { openDiff, openPreview, openSettings, openWatch, setActiveView, toast } from '@/store/appSlice';
 import { openTeamsMeeting } from '@/store/teamsSlice';
 import {
   type Column,
@@ -637,7 +637,7 @@ export function VirtualFinderView() {
                       重新打开目录
                     </Button>
                   ) : (
-                    <Button onClick={() => d(setActiveView('settings'))}>配置云盘数据源</Button>
+                    <Button onClick={() => d(openSettings('sources'))}>配置云盘数据源</Button>
                   )}
                 </Empty>
               </div>

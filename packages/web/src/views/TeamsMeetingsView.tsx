@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { TeamsMeetingRecord, TeamsStorageBucket, TeamsTranscriptStatus } from '@watchtower/shared';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { setActiveView, toast } from '@/store/appSlice';
+import { openSettings, toast } from '@/store/appSlice';
 import {
   fetchTeamsMeetings,
   openTeamsMeeting,
@@ -319,7 +319,7 @@ export function TeamsMeetingsView() {
                 <RefreshCw className={scanning ? 'animate-spin' : ''} />
                 扫描本地 Teams
               </Button>
-              <Button size="sm" variant="outline" onClick={() => d(setActiveView('settings'))}>
+              <Button size="sm" variant="outline" onClick={() => d(openSettings('teams'))}>
                 <Settings2 />
                 配置 Teams 缓存路径
               </Button>

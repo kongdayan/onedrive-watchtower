@@ -23,7 +23,9 @@ import {
   openWatch,
   setActiveView,
   setSearchOpen,
+  setSettingsSection,
   toast,
+  type SettingsSection,
   type View,
 } from './store/appSlice';
 import { jumpToPath, openDrive, openTagDrive, smartSearch } from './store/finderSlice';
@@ -75,6 +77,13 @@ const GO_CHORDS: Record<string, View> = {
   s: 'settings',
 };
 
+const SETTINGS_TITLES: Record<SettingsSection, string> = {
+  sources: '设置 · 数据源（OneDrive / SharePoint）',
+  teams: '设置 · Teams 会议',
+  automation: '设置 · 推送与自动化',
+  general: '设置 · 系统常规',
+};
+
 const EMPTY_TEAMS: TeamsMeetingRecord[] = [];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -97,6 +106,7 @@ export function App() {
   }, []);
   const {
     activeView,
+    settingsSection,
     scopes,
     watcher,
     sseConnected,
@@ -134,7 +144,12 @@ export function App() {
   const drives = useMemo(() => groupScopesByDrive(scopes), [scopes]);
   const teamsCount = useAppSelector((s) => s.teams.data?.total ?? 0);
   const [baseTitle, , Page] = pages[activeView];
-  const title = activeView === 'finder' && finderActiveTag ? `标签盘 · ${finderActiveTag}` : baseTitle;
+  const title =
+    activeView === 'finder' && finderActiveTag
+      ? `标签盘 · ${finderActiveTag}`
+      : activeView === 'settings'
+        ? SETTINGS_TITLES[settingsSection]
+        : baseTitle;
   const files = scopes.reduce((n, x) => n + x.total_files, 0);
   const bytes = scopes.reduce((n, x) => n + x.total_size, 0);
   const cloud = scopes.reduce((n, x) => n + x.cloud_only_files, 0);
@@ -186,6 +201,9 @@ export function App() {
 
     if (parsed.view) {
       d(setActiveView(parsed.view));
+    }
+    if (parsed.settingsSection) {
+      d(setSettingsSection(parsed.settingsSection));
     }
     if (Object.keys(parsed.updatesFilters).length > 0) {
       d(setFilters(parsed.updatesFilters));
@@ -262,6 +280,7 @@ export function App() {
     if (!urlHydrated || typeof window === 'undefined') return;
     const nextUrl = buildAppUrl({
       view: activeView,
+      settingsSection,
       finderPath: finderUrlPath,
       finderTag: finderActiveTag,
       smartMode: finderSmartMode,
@@ -287,6 +306,7 @@ export function App() {
   }, [
     urlHydrated,
     activeView,
+    settingsSection,
     finderUrlPath,
     finderActiveTag,
     finderSmartMode,

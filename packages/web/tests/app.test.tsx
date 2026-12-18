@@ -453,15 +453,11 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
     expect(document.querySelector('[role=dialog]')?.textContent).toContain('键盘快捷键指南');
     await click('[role=dialog] button', '关闭');
     await click('nav button', '数据源与配置');
-    // Settings must never use <form> or type="password" so Chrome won't prompt to save passwords
+    // Settings defaults to Sources sub-page (/settings/sources) and never uses <form> or type="password"
+    expect(window.location.pathname).toBe('/settings/sources');
     expect(document.querySelector('form')).toBeNull();
     expect(document.querySelector('input[type="password"]')).toBeNull();
-    expect(el.textContent).toContain('自动化智能与定时推送');
-    await click('main button', '测试通知');
-    expect(bodies.get('/api/updates/push')).toMatchObject({
-      source: 'simulate',
-      events: [{ item_id: 5 }],
-    });
+    expect(el.textContent).toContain('SharePoint 云端历史版本');
     await click('main button', '自动探测');
     await click('main button', '应用此配置');
     expect(document.querySelector('input[value="/data"]')).toBeTruthy();
@@ -481,6 +477,23 @@ it('navigates the seven views, gates analysis, handles SSE and sends the expecte
           includeRootFolders: ['Alpha Docs'],
         },
       ],
+    });
+    // Switch across the remaining independent Settings pages: Teams, Automation, General
+    await click('main nav button', 'Teams 会议');
+    expect(window.location.pathname).toBe('/settings/teams');
+    expect(el.textContent).toContain('Teams 本地会议缓存');
+    await click('main nav button', '推送自动化');
+    expect(window.location.pathname).toBe('/settings/automation');
+    expect(el.textContent).toContain('自动化智能与定时推送');
+    expect(document.querySelector('form')).toBeNull();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    await click('main nav button', '系统常规');
+    expect(window.location.pathname).toBe('/settings/general');
+    expect(el.textContent).toContain('分析与内容 Diff 规则');
+    await click('main button', '测试通知');
+    expect(bodies.get('/api/updates/push')).toMatchObject({
+      source: 'simulate',
+      events: [{ item_id: 5 }],
     });
     // Left sidebar macOS-style Tag Drive quick-switch
     await click('nav button', '设计');

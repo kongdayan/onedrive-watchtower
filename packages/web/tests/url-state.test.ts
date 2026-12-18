@@ -88,5 +88,11 @@ describe('urlState deep-link codec', () => {
     expect(parsedTag.view).toBe('finder');
     expect(parsedTag.finderTag).toBe('核心项目');
     expect(parsedTag.path).toBe('/A/B');
+
+    const autoUrl = buildAppUrl({ view: 'settings', settingsSection: 'automation' });
+    expect(autoUrl).toBe('/settings/automation');
+    const parsedAuto = parseAppUrl(new URL(autoUrl, 'http://127.0.0.1:8765'));
+    expect(parsedAuto.view).toBe('settings');
+    expect(parsedAuto.settingsSection).toBe('automation');
   });
 });
